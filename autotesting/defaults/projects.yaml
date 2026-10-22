@@ -1,14 +1,311 @@
----
 project:
   name: ExampleProduct
   version: 1.0.0
   description: 新产品配置示例
-
-# 每个列表元素只能包含一个唯一的测试项 ID。
 testProgress:
-  - gain_1:
-      name: Gain 1.4GHz
-      steps: testGainSteps
+- gain_1:
+    name: Gain 1.4GHz
+    steps: testWorkflowSteps
+    WorkflowMethod:
+      id: builtin.testGainSteps
+      name: 增益测量
+      version: 3
+      sha256: ad347d68181b27581cc0a1fb067ef3c18402a399f1920b04c39f13d7589e6a18
+    Workflow:
+      name: 增益测量
+      variables:
+        gains: []
+        markerFrequency: 0
+        rawOutput: 0
+      steps:
+      - action: group
+        label: 仪器准备
+        body:
+        - action: source_preset
+          seconds: '0'
+        - action: analyzer_preset
+          seconds: PresetTime
+      - action: group
+        label: 循环测量
+        body:
+        - action: for_table
+          source: GainPoints
+          variable: point
+          fallback: true
+          body:
+          - action: if
+            condition: point == 0
+            then:
+            - action: source_cw
+              frequency: point_SSFreq
+              power: point_SSPow
+            - action: source_modulation
+              enabled: false
+            else:
+            - action: source_frequency
+              value: point_SSFreq
+            - action: source_power
+              value: point_SSPow
+          - action: analyzer_spectrum
+          - action: analyzer_offset
+            value: analyzerOffset
+          - action: analyzer_frequency
+            value: point_SAMidFreq
+          - action: analyzer_span
+            value: point_SASpan
+          - action: analyzer_reference
+            value: point_SARLEV
+          - action: analyzer_continuous
+            enabled: true
+          - action: if
+            condition: point_SARBWAuto
+            then:
+            - action: analyzer_rbw
+              value: '1'
+              auto: true
+            else:
+            - action: analyzer_rbw
+              value: point_SARBWHz
+              auto: false
+          - action: if
+            condition: point_SAVBWAuto
+            then:
+            - action: analyzer_vbw
+              value: '1'
+              auto: true
+            else:
+            - action: analyzer_vbw
+              value: point_SAVBWHz
+              auto: false
+          - action: source_output
+            enabled: true
+          - action: wait
+            seconds: SettlingTime + measurementDelay
+          - action: analyzer_peak
+            target: rawOutput
+            frequency_target: markerFrequency
+          - action: set
+            target: gain
+            expression: round(round(rawOutput, 3) - (point_SSPow - point_SSPathLoss),
+              3)
+          - action: sample
+            expression: gain
+            unit: dB
+            label: ''
+            metadata:
+              input_frequency_hz: ${point_SSFreq * 1000000}
+              output_frequency_hz: ${markerFrequency}
+              input_power_dbm: ${point_SSPow - point_SSPathLoss}
+              output_power_dbm: ${rawOutput}
+            judge: true
+            parameters:
+              idealValue: ${idealValue}
+              LimitMode: ${LimitMode}
+            index: point
+            labels: GainPoints
+            target: margin
+            display: detail
+            column: ''
+            column_key: measurement
+          - action: append
+            target: gains
+            expression: gain
+          - action: source_output
+            enabled: false
+      - action: result
+        expression: first(gains)
+        unit: dB
+        judgment: all
+        parameters:
+          idealValue: ${idealValue}
+          LimitMode: ${LimitMode}
+        metadata: {}
+        columns: {}
+      max_steps: 100000
+      timeout_seconds: 600
+      initialization: auto
+      inputs:
+      - name: SSFreq
+        label: 信号源频率
+        type: number
+        default: 1400
+        unit: MHz
+        minimum: 1.0e-12
+      - name: SAMidFreq
+        label: 频谱仪中心频率
+        type: number
+        default: 29000
+        unit: MHz
+        minimum: 1.0e-12
+      - name: SASpan
+        label: 频宽
+        type: number
+        default: 5
+        unit: MHz
+        minimum: 1.0e-12
+      - name: SARLEV
+        label: 参考电平
+        type: number
+        default: 20
+        unit: dBm
+      - name: SARBWHz
+        label: 分辨率带宽
+        type: number
+        default: 1
+        unit: Hz
+        advanced: true
+        minimum: 1.0e-12
+      - name: SARBWAuto
+        label: 自动分辨率带宽
+        type: boolean
+        default: true
+        unit: ''
+        advanced: true
+      - name: SAVBWHz
+        label: 视频带宽
+        type: number
+        default: 1
+        unit: Hz
+        advanced: true
+        minimum: 1.0e-12
+      - name: SAVBWAuto
+        label: 自动视频带宽
+        type: boolean
+        default: true
+        unit: ''
+        advanced: true
+      - name: SSPow
+        label: 信号源功率
+        type: number
+        default: -40
+        unit: dBm
+      - name: SSPathLoss
+        label: 输入路径损耗
+        type: number
+        default: 0
+        unit: dB
+        advanced: true
+        minimum: 0
+      - name: PresetTime
+        label: 复位等待
+        type: number
+        default: 0.8
+        unit: s
+        advanced: true
+        minimum: 0
+      - name: SettlingTime
+        label: 稳定等待
+        type: number
+        default: 0.6
+        unit: s
+        advanced: true
+        minimum: 0
+      - name: GainPoints
+        label: 增益测量点
+        type: table
+        default: []
+        unit: ''
+        advanced: false
+        control: table
+        columns:
+        - name: name
+          label: 名称
+          type: text
+          default: 增益点
+          advanced: false
+        - name: SSFreq
+          label: 信号源频率
+          type: number
+          default: ${SSFreq}
+          unit: MHz
+          minimum: 1.0e-12
+          advanced: false
+        - name: SSPow
+          label: 信号源功率
+          type: number
+          default: ${SSPow}
+          unit: dBm
+          advanced: false
+        - name: SSPathLoss
+          label: 输入路径损耗
+          type: number
+          default: ${SSPathLoss}
+          unit: dB
+          minimum: 0
+          advanced: true
+        - name: SAMidFreq
+          label: 频谱仪中心频率
+          type: number
+          default: ${SAMidFreq}
+          unit: MHz
+          minimum: 1.0e-12
+          advanced: false
+        - name: SASpan
+          label: 频宽
+          type: number
+          default: ${SASpan}
+          unit: MHz
+          minimum: 1.0e-12
+          advanced: true
+        - name: SARLEV
+          label: 参考电平
+          type: number
+          default: ${SARLEV}
+          unit: dBm
+          advanced: true
+        - name: SARBWHz
+          label: 分辨率带宽
+          type: number
+          default: ${SARBWHz}
+          unit: Hz
+          minimum: 1.0e-12
+          advanced: true
+        - name: SARBWAuto
+          label: 自动分辨率带宽
+          type: boolean
+          default: ${SARBWAuto}
+          unit: ''
+          advanced: true
+        - name: SAVBWHz
+          label: 视频带宽
+          type: number
+          default: ${SAVBWHz}
+          unit: Hz
+          minimum: 1.0e-12
+          advanced: true
+        - name: SAVBWAuto
+          label: 自动视频带宽
+          type: boolean
+          default: ${SAVBWAuto}
+          unit: ''
+          advanced: true
+      - name: idealValue
+        label: 合格目标
+        type: data
+        default: 25
+        unit: dB
+      - name: LimitMode
+        label: 判定方向
+        type: text
+        default: minimum
+        unit: ''
+        choices:
+        - label: 至少达到（含边界）
+          value: minimum
+        - label: 不超过（含边界）
+          value: maximum
+        - label: 位于区间（含边界）
+          value: inside
+        - label: 区间之外（不含边界）
+          value: outside
+      cleanup:
+      - action: source_modulation
+        enabled: false
+      - action: source_output
+        enabled: false
+      checks: []
+      schema_version: 3
+    WorkflowInputs:
       SSFreq: 1400
       SSPow: -40
       idealValue: 65
@@ -18,14 +315,226 @@ testProgress:
       SARLEV: 35
       SSPathLoss: 0
       SettlingTime: 0.2
-  - phase_noise:
-      name: Phase Noise
-      steps: testPNSteps
+- phase_noise:
+    name: Phase Noise
+    steps: testWorkflowSteps
+    WorkflowMethod:
+      id: builtin.testPNSteps
+      name: 相位噪声
+      version: 3
+      sha256: fa439a0e3de6dac350ec9185b9dd3075876ca4f253d637464e382f252ba6ce17
+    Workflow:
+      name: 相位噪声
+      variables:
+        margins: []
+        offsetIndex: 0
+      steps:
+      - action: group
+        label: 仪器准备
+        body:
+        - action: source_preset
+          seconds: '0'
+        - action: source_cw
+          frequency: SSFreq
+          power: SSPow
+        - action: source_modulation
+          enabled: false
+        - action: source_output
+          enabled: true
+        - action: wait
+          seconds: SettlingTime
+        - action: analyzer_preset
+          seconds: '0'
+        - action: analyzer_phase_noise
+          seconds: PhaseNoiseApplicationTime
+        - action: analyzer_log_plot
+          seconds: PhaseNoiseConfigTime
+        - action: analyzer_decades
+          enabled: true
+        - action: analyzer_averaging
+          enabled: false
+        - action: analyzer_carrier
+          seconds: '0'
+        - action: wait
+          seconds: CarrierSearchTime
+      - action: group
+        label: 循环测量
+        body:
+        - action: for_table
+          source: PNPoints
+          variable: pn
+          fallback: false
+          body:
+          - action: analyzer_marker_position
+            value: pn_offset_hz
+          - action: wait
+            seconds: MarkerSettlingTime + measurementDelay
+          - action: analyzer_marker_read
+            target: noise
+          - action: sample
+            expression: round(noise, 3)
+            unit: dBc/Hz
+            label: '{pn_offset_hz:g} Hz offset'
+            metadata:
+              offset_hz: ${pn_offset_hz}
+            judge: true
+            parameters:
+              mode: ${pn_mode}
+              minimum: ${pn_minimum}
+              maximum: ${pn_maximum}
+            index: '-1'
+            labels: ''
+            target: margin
+            display: points
+            column: pn_offset_hz
+            column_key: pn
+          - action: append
+            target: margins
+            expression: margin
+      - action: result
+        expression: max(margins)
+        unit: dB margin
+        judgment: all
+        parameters: {}
+        metadata:
+          offsets_hz:
+            table: PNPoints
+            column: offset_hz
+          measurement_mode: PNOISE Log Plot
+        columns: {}
+      max_steps: 10000
+      timeout_seconds: 600
+      initialization: auto
+      inputs:
+      - name: SSFreq
+        label: 信号源频率
+        type: number
+        default: 1400
+        unit: MHz
+        minimum: 1.0e-12
+      - name: SSPow
+        label: 信号源功率
+        type: number
+        default: -40
+        unit: dBm
+      - name: PNPoints
+        label: 相噪测量点
+        type: table
+        control: table
+        default:
+        - offset_hz: 100
+          mode: maximum
+          minimum: -120
+          maximum: -60
+        - offset_hz: 1000
+          mode: maximum
+          minimum: -120
+          maximum: -70
+        - offset_hz: 10000
+          mode: maximum
+          minimum: -120
+          maximum: -80
+        - offset_hz: 100000
+          mode: maximum
+          minimum: -120
+          maximum: -90
+        columns:
+        - name: offset_hz
+          label: 频偏
+          type: number
+          default: 1000
+          unit: Hz
+          minimum: 1.0e-12
+          unique: true
+        - name: mode
+          label: 判定方式
+          type: text
+          default: maximum
+          choices:
+          - label: 不超过
+            value: maximum
+          - label: 至少达到
+            value: minimum
+          - label: 位于区间
+            value: inside
+          - label: 区间之外
+            value: outside
+        - name: minimum
+          label: 下限
+          type: number
+          default: -120
+          unit: dBc/Hz
+        - name: maximum
+          label: 上限
+          type: number
+          default: -60
+          unit: dBc/Hz
+        unit: ''
+      - name: SettlingTime
+        label: 稳定等待
+        type: number
+        default: 0.1
+        unit: s
+        advanced: true
+        minimum: 0
+      - name: PhaseNoiseApplicationTime
+        label: 相噪应用切换等待
+        type: number
+        default: 0.1
+        unit: s
+        advanced: true
+        minimum: 0
+      - name: PhaseNoiseConfigTime
+        label: 相噪配置等待
+        type: number
+        default: 0.2
+        unit: s
+        advanced: true
+        minimum: 0
+      - name: CarrierSearchTime
+        label: 载波搜索等待
+        type: number
+        default: 18
+        unit: s
+        advanced: true
+        minimum: 0
+      - name: MarkerSettlingTime
+        label: 标记稳定等待
+        type: number
+        default: 0.05
+        unit: s
+        advanced: true
+        minimum: 0
+      cleanup:
+      - action: analyzer_spectrum
+      - action: source_modulation
+        enabled: false
+      - action: source_output
+        enabled: false
+      checks:
+      - condition: len(PNPoints) > 0
+        message: 请添加至少一个相噪测量点
+      schema_version: 3
+    WorkflowInputs:
       SSFreq: 1400
       SSPow: -40
-      idealValue: [-63, -73, -83, -93]
-      LimitMode: maximum
-      PNOffsetsHz: [100, 1000, 10000, 100000]
       CarrierSearchTime: 18
       MarkerSettlingTime: 0.05
       SettlingTime: 0.1
+      PNPoints:
+      - offset_hz: 100
+        mode: maximum
+        minimum: -120
+        maximum: -63
+      - offset_hz: 1000
+        mode: maximum
+        minimum: -120
+        maximum: -73
+      - offset_hz: 10000
+        mode: maximum
+        minimum: -120
+        maximum: -83
+      - offset_hz: 100000
+        mode: maximum
+        minimum: -120
+        maximum: -93

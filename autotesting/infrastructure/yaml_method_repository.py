@@ -15,7 +15,7 @@ from autotesting.runtime_paths import data_directory
 
 class TestMethodLibrary:
     def __init__(self, path=None):
-        self.path = Path(path) if path is not None else data_directory() / "test_methods.yaml"
+        self.path = Path(path) if path is not None else data_directory() / "test_methods_v3.yaml"
 
     def entries(self):
         users = []

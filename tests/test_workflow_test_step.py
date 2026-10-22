@@ -38,13 +38,14 @@ class WorkflowTest(unittest.TestCase):
 
     def test_frequency_sweep_capture_calculate_branch_break_and_failed_output(self):
         self.provider.spectrum_analyzer.return_value.peak_marker.side_effect = [
-            SimpleNamespace(amplitude_dbm=value) for value in (-10., -11., -20.)
+            SimpleNamespace(amplitude_dbm=value,frequency_hz=29000000000) for value in (-10., -11., -20.)
         ]
         workflow = flow([
             action("source_output"),
             action("for_range", variable="freq", start="1000", stop="1500", step="100", body=[
                 action("source_frequency", value="freq"),
                 action("analyzer_peak", target="power"),
+                action("sample", expression="power", unit="dBm", metadata={"frequency_hz":"${freq * 1000000}"}),
                 action("set", target="gain", expression="power - input_power"),
                 action("append", target="gains", expression="gain"),
                 action("if", condition="gain < 25", then=[action("fail", message="增益不足"), action("break")]),
@@ -62,7 +63,7 @@ class WorkflowTest(unittest.TestCase):
                          [call.args[0] for call in self.provider.signal_source.return_value.set_frequency_hz.call_args_list])
         self.assertEqual([((True,),), ((False,),)], self.provider.signal_source.return_value.set_output.call_args_list)
         self.assertEqual(3, len(result.measurements))
-        self.assertEqual({"freq": 1200}, result.measurements[-1].metadata["loops"])
+        self.assertEqual(1200000000, result.measurements[-1].metadata["frequency_hz"])
         self.assertTrue(any(entry["status"] == "break" for entry in result.metadata["workflow_trace"]))
         self.assertIn("增益不足", result.message)
 

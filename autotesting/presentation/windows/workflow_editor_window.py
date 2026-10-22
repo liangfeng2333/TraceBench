@@ -1,25 +1,29 @@
 """流程树、模块参数、输入声明及测试方法发布。"""
 
 from copy import deepcopy
+from uuid import uuid4
 
 import yaml
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
     QHeaderView, QInputDialog, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QMessageBox,
-    QSpinBox, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem,
+    QSpinBox, QSplitter, QToolButton, QTabWidget, QTableWidget, QTableWidgetItem, QScrollArea,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from autotesting.application.workflow_schema import ACTIONS, action_summary, empty_workflow, expression_kind, new_action
+from autotesting.application.workflow_schema import LOOP_ACTIONS, ACTIONS, action_summary, empty_workflow, expression_kind, new_action
 from autotesting.application.workflow_test_step import WorkflowValidationError, validate_workflow, workflow_scope
 from autotesting.application.workflow_inputs import INPUT_TYPES, input_specs
 from autotesting.presentation.windows.workflow_expression_edit import expression_widget
 from autotesting.domain.models import ConfigurationError, parse_serial_commands
+from autotesting.presentation.windows.workflow_controls import (
+    ActionPicker, ValueEditor, ConditionEditor, RuleEditor, MappingEditor, DependencyEditor, TableEditor, TableDefinitionEditor, MeasurementNameEditor)
+
 
 
 class WorkflowEditorDialog(QDialog):
-    def __init__(self, workflow=None, parent=None, *, method_library=None, method_id=None):
+    def __init__(self, workflow=None, parent=None, *, method_library=None, method_id=None, references=()):
         super().__init__(parent)
         self.setWindowTitle("自定义测试方法 · 流程编辑器")
         self.resize(1060, 720)
@@ -29,6 +33,7 @@ class WorkflowEditorDialog(QDialog):
         self.method_library = method_library
         self.method_id = method_id
         self.saved_method = None
+        self.references = list(references)
         self._selected_node = None
         self._fields = {}
         self._rebuilding = False
@@ -50,6 +55,17 @@ class WorkflowEditorDialog(QDialog):
         self.timeout_spin.setValue(int(self._workflow.get("timeout_seconds", 600)))
         top.addWidget(self.timeout_spin)
         root.addLayout(top)
+        self.advanced_toggle = QToolButton()
+        self.advanced_toggle.setText("高级设置")
+        self.advanced_toggle.setCheckable(True)
+        root.addWidget(self.advanced_toggle)
+        self.advanced_options = QWidget()
+        advanced_options_layout = QHBoxLayout(self.advanced_options)
+        while top.count() > 2:
+            item = top.takeAt(2)
+            if item.widget(): advanced_options_layout.addWidget(item.widget())
+        self.advanced_options.setVisible(False)
+        root.addWidget(self.advanced_options)
         policy_row = QHBoxLayout()
         policy_row.addWidget(QLabel("仪器初始化"))
         self.initialization_combo = QComboBox()
@@ -78,8 +94,12 @@ class WorkflowEditorDialog(QDialog):
         properties_layout.addLayout(self.form)
         properties_layout.addStretch()
         self.form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        self.form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         self.form.setFormAlignment(Qt.AlignmentFlag.AlignTop)
-        self.tabs.addTab(self.properties, "步骤参数")
+        property_scroll=QScrollArea()
+        property_scroll.setWidgetResizable(True)
+        property_scroll.setWidget(self.properties)
+        self.tabs.addTab(property_scroll, "步骤参数")
         variable_pane = QWidget()
         variable_layout = QVBoxLayout(variable_pane)
         variable_layout.addWidget(QLabel("每次测试重新初始化。变量名使用英文字母、数字和下划线，以字母开头。"))
@@ -97,7 +117,8 @@ class WorkflowEditorDialog(QDialog):
         variable_buttons.addWidget(add_variable)
         variable_buttons.addWidget(delete_variable)
         variable_layout.addLayout(variable_buttons)
-        self.tabs.addTab(variable_pane, "初始变量")
+        self.tabs.addTab(variable_pane, "高级变量")
+        self.tabs.setTabVisible(1, False)
         input_pane = QWidget()
         input_layout = QVBoxLayout(input_pane)
         input_help = QLabel("声明流程输入参数。实际值在项目配置中填写；输入参数在流程中只读。")
@@ -158,7 +179,14 @@ class WorkflowEditorDialog(QDialog):
         self.validate_button.clicked.connect(self.validate_flow)
         self.tree.currentItemChanged.connect(self._selection_changed)
         self.tabs.currentChanged.connect(self._tab_changed)
+        self.advanced_toggle.toggled.connect(self._toggle_advanced)
         self._rebuild()
+
+    def _toggle_advanced(self, enabled):
+        self._capture()
+        self.advanced_options.setVisible(enabled)
+        self.tabs.setTabVisible(1, enabled)
+        self._show_properties()
 
     def _tab_changed(self, index):
         if index == 0 and not self._rebuilding:
@@ -207,6 +235,9 @@ class WorkflowEditorDialog(QDialog):
                 if key == "name":
                     item.setData(Qt.ItemDataRole.UserRole, {key: deepcopy(value) for key, value in definition.items() if key not in {"name", "label", "type", "default", "unit", "minimum", "maximum"}})
                 self.input_table.setItem(row, column, item)
+                if key=="default" and definition.get("type")=="table" and definition.get("columns"):
+                    self.input_table.setCellWidget(row,column,TableEditor(definition,definition.get("default",[])))
+                    self.input_table.setRowHeight(row,260)
 
     def _input_definitions(self):
         definitions = []
@@ -217,6 +248,10 @@ class WorkflowEditorDialog(QDialog):
                     spec[key] = self.input_table.cellWidget(row, column).currentData()
                     continue
                 cell = self.input_table.item(row, column)
+                widget=self.input_table.cellWidget(row,column)
+                if key=="default" and isinstance(widget,TableEditor):
+                    spec[key]=widget.value()
+                    continue
                 text = cell.text().strip() if cell else ""
                 if key in {"minimum", "maximum"} and not text:
                     continue
@@ -246,12 +281,21 @@ class WorkflowEditorDialog(QDialog):
         control = QComboBox()
         control.addItem("自动表单", "")
         control.addItem("电源通道多选", "channels")
+        control.addItem("测量点表格", "table")
         control.setCurrentIndex(control.findData(spec.get("control", "")))
         layout.addRow("输入控件", control)
-        choices = QPlainTextEdit()
-        choices.setPlaceholderText("留空为自由输入；下拉选项示例：\n- {label: 平均值, value: average}\n- {label: 最大值, value: maximum}")
-        choices.setPlainText(yaml.safe_dump(spec["choices"], allow_unicode=True) if spec.get("choices") else "")
+        choices = TableEditor({"name":"choices","columns":[
+            {"name":"label","label":"显示名称","type":"text","default":"选项"},
+            {"name":"value","label":"保存值","type":"data","default":0}]},spec.get("choices",[]))
         layout.addRow("下拉选项", choices)
+        columns=None
+        if spec["type"]=="table":
+            from autotesting.application.workflow_expressions import value_type
+            definitions=self._input_definitions()
+            symbols={s["name"]:value_type(s["default"]) for s in definitions if s["name"]!=spec["name"]}
+            labels={s["name"]:s.get("label",s["name"]) for s in definitions}
+            columns=TableDefinitionEditor(spec.get("columns",[]),symbols,labels,set(symbols))
+            layout.addRow("测量点列",columns)
         error = QLabel()
         error.setWordWrap(True)
         layout.addRow(error)
@@ -264,14 +308,20 @@ class WorkflowEditorDialog(QDialog):
                     candidate["advanced"] = True
                 if control.currentData():
                     candidate["control"] = control.currentData()
-                if choices.toPlainText().strip():
-                    candidate["choices"] = yaml.safe_load(choices.toPlainText())
+                selected_choices=choices.value()
+                if selected_choices:candidate["choices"]=selected_choices
+                if columns is not None:
+                    candidate["columns"]=columns.value();candidate["control"]="table"
+                    if not isinstance(candidate["default"],list):candidate["default"]=[]
                 input_specs({"inputs": [candidate]})
             except (ConfigurationError, yaml.YAMLError) as exc:
                 error.setText(str(exc))
                 return
             self.input_table.item(row, 0).setData(Qt.ItemDataRole.UserRole,
-                {key: value for key, value in candidate.items() if key in {"advanced", "control", "choices"}})
+                {key: value for key, value in candidate.items() if key in {"advanced", "control", "choices","columns"}})
+            if columns is not None:
+                self.input_table.setCellWidget(row,3,TableEditor(candidate,candidate["default"]))
+                self.input_table.setRowHeight(row,260)
             dialog.accept()
         buttons.accepted.connect(save)
         buttons.rejected.connect(dialog.reject)
@@ -280,8 +330,16 @@ class WorkflowEditorDialog(QDialog):
     def _capture(self):
         if self._selected_node is None:
             return
+        if hasattr(self, "_title_edit"):
+            title = self._title_edit.text().strip()
+            if title:
+                self._selected_node["title"] = title
         for key, widget in self._fields.items():
-            if isinstance(widget, QCheckBox):
+            if isinstance(widget, (ValueEditor, MappingEditor, RuleEditor, DependencyEditor)):
+                value = widget.value()
+            elif isinstance(widget, ConditionEditor):
+                value = widget.text()
+            elif isinstance(widget, QCheckBox):
                 value = widget.isChecked()
             elif isinstance(widget, QComboBox):
                 value = widget.currentData()
@@ -295,10 +353,14 @@ class WorkflowEditorDialog(QDialog):
             else:
                 value = widget.text().strip()
             self._selected_node[key] = value
-        summary = action_summary(self._selected_node)
+        if self._selected_node["action"] == "sample" and "parameters" in self._fields:
+            self._selected_node["judge"] = bool(self._selected_node["parameters"])
+        summary = self._summary(self._selected_node)
         for item in self._items.values():
             if getattr(item, "node", None) is self._selected_node:
                 item.setText(1, summary)
+                title = self._selected_node.get("title") or (self._selected_node.get("label") if self._selected_node["action"]=="group" else ACTIONS[self._selected_node["action"]].label)
+                item.setText(0,f"{item.nodes.index(self._selected_node)+1}. {title}")
                 break
 
     def _selection_changed(self, current, _previous):
@@ -310,70 +372,180 @@ class WorkflowEditorDialog(QDialog):
         self._update_buttons()
 
     def _show_properties(self):
-        while self.form.rowCount():
-            self.form.removeRow(0)
+        while self.form.rowCount(): self.form.removeRow(0)
         self._fields = {}
+        if hasattr(self, "_title_edit"): del self._title_edit
         if self._selected_node is None:
-            self.form.addRow(QLabel("选择一个步骤以编辑参数。\n选中“循环体 / 满足时 / 否则”可向该分支添加步骤。"))
+            self.form.addRow(QLabel("选择步骤填写参数；选择循环体或条件分支后，可添加子步骤。"))
             return
-        spec = ACTIONS[self._selected_node["action"]]
+        node = self._selected_node
+        spec = ACTIONS[node["action"]]
         self.form.addRow(QLabel(spec.label))
+        self._title_edit = QLineEdit(node.get("title", ""))
+        self._title_edit.setPlaceholderText(spec.label)
+        self.form.addRow("步骤名称（可选）", self._title_edit)
         current = self.tree.currentItem()
+        draft = deepcopy(self._workflow)
         try:
-            draft = deepcopy(self._workflow)
             draft.update(variables=self._initial_variables(), inputs=self._input_definitions())
-            symbols = workflow_scope(draft, current.path)
-        except ConfigurationError:
-            symbols = workflow_scope(self._workflow, current.path)
+        except ConfigurationError: pass
+        symbols = workflow_scope(draft, current.path)
+        inputs = {entry["name"] for entry in draft.get("inputs", [])}
+        labels = {entry["name"]:entry.get("label",entry["name"]) for entry in draft.get("inputs", [])}
+        labels.update({"analyzerOffset":"主窗口 · 幅度补偿", "measurementDelay":"额外测量延时"})
+        for entry in self._items.values():
+            source = getattr(entry, "node", None)
+            if not source: continue
+            title = source.get("title") or ACTIONS[source["action"]].label
+            if "target" in source: labels[source["target"]] = title + " · 结果"
+            if "frequency_target" in source: labels[source["frequency_target"]] = title + " · 峰值频率"
+            if "variable" in source:
+                labels[source["variable"]] = title + " · 当前次数 / 扫描值"
+                if source["action"] == "for_table":
+                    table = next((d for d in draft.get("inputs",[]) if d["name"]==source["source"]), {})
+                    for column in table.get("columns",[]):
+                        labels[source["variable"]+"_"+column["name"]] = "当前测量点 · " + column.get("label",column["name"])
+        advanced = self.advanced_toggle.isChecked()
         for field in spec.fields:
-            value = self._selected_node.get(field.key, field.default)
-            if field.kind == "bool":
-                widget = QCheckBox()
-                widget.setChecked(value)
-            elif field.kind == "choice":
+            value = node.get(field.key, field.default)
+            hidden = field.advanced or field.kind == "name" or field.key in {"metadata", "columns", "index", "labels", "judge"}
+            if node["action"] == "append" and field.key == "target":
                 widget = QComboBox()
-                for label, data in field.choices:
-                    widget.addItem(label, data)
+                for key,info in symbols.items():
+                    if info.kind == "list" and key not in inputs: widget.addItem(labels.get(key,key),key)
                 widget.setCurrentIndex(widget.findData(value))
-            elif field.kind in {"commands", "mapping"}:
-                widget = QPlainTextEdit()
-                widget.setMaximumHeight(300 if field.kind == "mapping" else 120)
-                widget.setMinimumHeight(170 if field.kind == "mapping" else 70)
-                widget.setPlaceholderText("SSFreq: ${SSFreq}\nSSPow: ${SSPow}" if field.kind == "mapping" else "AA 03 01 EE\nAA 03 02 EE")
-                if field.kind == "mapping" and not isinstance(value, str):
-                    value = yaml.safe_dump(value, allow_unicode=True, sort_keys=False)
-                elif isinstance(value, list):
-                    value = "\n".join(value)
-                widget.setPlainText(value)
-            elif field.kind == "expression" or (self._selected_node["action"] == "append" and field.key == "target"):
-                name_only = field.kind == "name"
-                available = symbols
-                if name_only:
-                    input_names = {spec["name"] for spec in draft.get("inputs", [])}
-                    available = {key: info for key, info in symbols.items() if info.kind == "list" and key not in input_names}
-                pane, widget = expression_widget(str(value), available,
-                    "list" if name_only else expression_kind(self._selected_node["action"], field.key), self.properties,
-                    name_only=name_only, nonempty=self._selected_node["action"] in {"statistic", "for_each"})
-                self._fields[field.key] = widget
-                widget.setObjectName("workflowField_" + field.key)
-                self.form.addRow(field.label, pane)
-                continue
+                hidden = False
+            elif field.key == "label" and node["action"] == "sample":
+                widget=MeasurementNameEditor(value)
+            elif field.key == "condition":
+                widget = ConditionEditor(str(value), symbols, labels, inputs)
+            elif field.key == "parameters" and node["action"] in {"sample", "result"}:
+                widget = RuleEditor(value, symbols, labels, inputs)
+            elif field.key == "parameters" and node["action"] == "collect":
+                widget = DependencyEditor(value, symbols, labels, inputs, self.references, node["kind"]=="power")
+            elif field.kind == "mapping":
+                widget = MappingEditor(value, symbols, labels, inputs)
+            elif field.kind == "expression":
+                widget = ValueEditor(str(value), symbols, labels, inputs,
+                    expected=expression_kind(node["action"],field.key), unit=field.unit)
+            elif field.kind == "bool":
+                widget = ValueEditor(value, symbols, labels, inputs, expected="boolean", storage="boolean")
+            elif field.kind == "choice":
+                if field.key == "kind":
+                    widget = QComboBox()
+                    for label,data in field.choices: widget.addItem(label,data)
+                    widget.setCurrentIndex(widget.findData(value))
+                    widget.currentIndexChanged.connect(self._dependent_changed)
+                else:
+                    expected = "text" if isinstance(field.choices[0][1],str) else "number"
+                    widget = ValueEditor(value, symbols, labels, inputs, expected=expected,
+                        choices=field.choices, storage="choice")
+                    if field.key=="display":widget.mode.setEnabled(False)
+            elif field.kind == "commands":
+                widget = QPlainTextEdit(value if isinstance(value,str) else "\n".join(value))
+                widget.setMaximumHeight(120);widget.setPlaceholderText("AA 03 01 EE\nAA 03 02 EE")
+            elif field.key == "source" and node["action"] == "for_table":
+                widget = QComboBox()
+                for definition in draft.get("inputs",[]):
+                    if definition["type"] == "table": widget.addItem(definition.get("label",definition["name"]),definition["name"])
+                widget.setCurrentIndex(widget.findData(value))
+            elif field.key == "column" and node["action"] == "sample":
+                widget=QComboBox();widget.addItem("选择当前测量点的数值列","")
+                prefixes=[entry.node["variable"]+"_" for entry in self._items.values() if hasattr(entry,"node") and entry.node["action"]=="for_table"]
+                for key,info in symbols.items():
+                    if info.kind=="number" and any(key.startswith(prefix) for prefix in prefixes):widget.addItem(labels.get(key,key),key)
+                widget.setCurrentIndex(widget.findData(value))
+            elif field.key == "reference" and node["action"] in {"dependency_value","dependency_values"}:
+                widget=QComboBox()
+                for key,title in self.references:widget.addItem(title,key)
+                if widget.findData(value)<0 and value:widget.addItem(value,value)
+                widget.setCurrentIndex(widget.findData(value))
             else:
                 widget = QLineEdit(str(value))
-                if field.kind == "expression":
-                    widget.setToolTip("支持 + - * / %、比较和逻辑；函数：abs、round、min、max、sum、len、mean。")
-            widget.setObjectName("workflowField_" + field.key)
+            widget.setObjectName("workflowField_"+field.key)
             self._fields[field.key] = widget
-            if field.kind == "mapping":
-                widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-                self.form.addRow(QLabel(field.label))
-                self.form.addRow(widget)
+            label = "合格规则" if field.key=="parameters" and node["action"] in {"sample","result"} else field.label
+            if field.key=="expression":label={"sample":"记录哪个数值","result":"最终主结果","set":"计算公式","append":"追加哪个数值"}.get(node["action"],label)
+            if field.key=="label" and node["action"]=="sample":label="测量点名称"
+            self.form.addRow(label,widget)
+            self.form.setRowVisible(widget,advanced or not hidden)
+            if current.path.startswith("cleanup.") and field.key=="enabled":self.form.setRowVisible(widget,False)
+            if field.key == "value" and node["action"] in {"analyzer_rbw","analyzer_vbw"}:
+                self.form.setRowVisible(widget, node.get("auto") is not True)
+        if node["action"] in {"for_range","repeat"}:
+            self.range_preview = QLabel()
+            self.range_preview.setWordWrap(True)
+            self.form.addRow("循环预览",self.range_preview)
+            self._update_range_preview()
+            for key in ("start","stop","step","count","include_stop"):
+                widget=self._fields.get(key)
+                if isinstance(widget,ValueEditor): widget.changed.connect(self._update_range_preview)
+        if node["action"] in {"analyzer_rbw","analyzer_vbw"}:
+            self._fields["auto"].changed.connect(self._bandwidth_visibility)
+        if node["action"]=="sample":
+            self._fields["display"].changed.connect(self._column_visibility)
+            self._column_visibility()
+
+    def _column_visibility(self):
+        self.form.setRowVisible(self._fields["column"],self._fields["display"].value()=="points")
+
+    def _dependent_changed(self,*_):
+        self._capture()
+        if self._selected_node["action"] == "collect" and self._selected_node["kind"] == "power":
+            self._selected_node["parameters"].setdefault("PowerChannels",[1])
+        self._show_properties()
+
+    def _bandwidth_visibility(self):
+        self.form.setRowVisible(self._fields["value"],self._fields["auto"].value() is not True)
+
+    def _update_range_preview(self):
+        from decimal import Decimal
+        from autotesting.application.workflow_expressions import Expression
+        from autotesting.application.workflow_inputs import resolve_inputs
+        try:
+            values={**resolve_inputs(self._workflow),**self._workflow.get("variables",{})}
+            get=lambda key:Expression(self._fields[key].text(),values).evaluate(values)
+            if self._selected_node["action"]=="repeat":
+                count=get("count")
+                if count!=int(count) or not 1<=count<=100000: raise ValueError("次数需要是正整数")
+                text=f"共 {int(count)} 次"
             else:
-                self.form.addRow(field.label, widget)
-        if not spec.fields:
-            self.form.addRow(QLabel("此动作不需要参数。"))
+                start,stop,step=(get(key) for key in ("start","stop","step"))
+                if not step or (stop-start)*step<0: raise ValueError("请检查步进方向和数值")
+                count=int((Decimal(str(stop))-Decimal(str(start)))/Decimal(str(step)))+1
+                if not 1<=count<=100000: raise ValueError("循环次数超过上限")
+                last=float(Decimal(str(start))+(count-1)*Decimal(str(step)))
+                include=self._fields["include_stop"].value() is True
+                if include and last!=stop:count+=1;last=stop
+                text=f"共 {count} 次；首值 {start:g}，末值 {last:g}"+("；补测终点" if include else "；按步进停止")
+            self.range_preview.setText(text)
+        except (ConfigurationError,ArithmeticError,ValueError,TypeError) as exc:
+            self.range_preview.setText("运行前计算；"+str(exc))
+
+    def _summary(self,node):
+        import re
+        from autotesting.application.workflow_modules import walk_nodes
+        labels={spec["name"]:spec.get("label",spec["name"]) for spec in self._workflow.get("inputs",[])}
+        labels.update({"analyzerOffset":"主窗口幅度补偿","measurementDelay":"额外测量延时"})
+        for source in walk_nodes(self._workflow):
+            title=source.get("title") or ACTIONS[source["action"]].label
+            if "target" in source:labels[source["target"]]=title+"的结果"
+            if "frequency_target" in source:labels[source["frequency_target"]]=title+"的频率"
+            if "variable" in source:
+                labels[source["variable"]]="当前次数" if source["action"]=="repeat" else "当前行" if source["action"]=="for_table" else "当前扫描值"
+                if source["action"]=="for_table":
+                    spec=next((spec for spec in self._workflow.get("inputs",[]) if spec["name"]==source["source"]),{})
+                    for column in spec.get("columns",[]):labels[source["variable"]+"_"+column["name"]]="当前行·"+column.get("label",column["name"])
+        display=dict(node)
+        if node["action"]=="sample" and "{" in node.get("label",""):display["label"]="自动生成"
+        text=action_summary(display)
+        if labels:
+            pattern=r"\b("+"|".join(re.escape(key) for key in sorted(labels,key=len,reverse=True))+r")\b"
+            text=re.sub(pattern,lambda match:labels[match[0]],text)
+        return text
 
     def _rebuild(self, selected=None):
+        expanded = {id(item.node) for item in self._items.values() if hasattr(item,"node") and item.isExpanded()}
         self._rebuilding = True
         self._selected_node = None
         self._fields = {}
@@ -386,7 +558,8 @@ class WorkflowEditorDialog(QDialog):
             for index, node in enumerate(nodes, 1):
                 path = f"{prefix}.{index}" if prefix else str(index)
                 spec = ACTIONS[node["action"]]
-                item = QTreeWidgetItem(parent, [f"{index}. {spec.label}", action_summary(node)])
+                title=node.get("title") or (node.get("label") if node["action"]=="group" else spec.label)
+                item = QTreeWidgetItem(parent, [f"{index}. {title}", self._summary(node)])
                 item.node = node
                 item.nodes = nodes
                 item.path = path
@@ -399,15 +572,26 @@ class WorkflowEditorDialog(QDialog):
                     branch.branch_nodes = children
                     branch.path = path + "." + key
                     add(children, branch, branch.path)
-                item.setExpanded(True)
+                item.setExpanded(node["action"] != "group" or id(node) in expanded)
 
         add(self._workflow["steps"], self.tree)
-        self.tree.expandAll()
+        cleanup = self._workflow.get("cleanup", [])
+        cleanup_item = QTreeWidgetItem(self.tree,["结束清理（始终执行）", "正常结束、取消或报错时依次尝试"])
+        cleanup_item.branch_nodes = cleanup
+        cleanup_item.path = "cleanup"
+        add(cleanup, cleanup_item, "cleanup")
+        cleanup_item.setExpanded(False)
+        self._cleanup_nodes = cleanup
         self.tree.resizeColumnToContents(0)
         self._rebuilding = False
         if chosen is None and self.tree.topLevelItemCount():
             chosen = self.tree.topLevelItem(0)
         self.tree.setCurrentItem(chosen)
+        if selected is not None and chosen is not None:
+            ancestor=chosen.parent()
+            while ancestor is not None:
+                ancestor.setExpanded(True)
+                ancestor=ancestor.parent()
         if chosen is None:
             self._show_properties()
             self._update_buttons()
@@ -427,11 +611,16 @@ class WorkflowEditorDialog(QDialog):
             self.down_button.setEnabled(False)
 
     def _ask_action(self, as_child):
-        labels = [spec.label for spec in ACTIONS.values()]
-        choice, accepted = QInputDialog.getItem(self, "添加子步骤" if as_child else "添加步骤", "选择动作", labels, 0, False)
-        if accepted:
-            kind = next(key for key, spec in ACTIONS.items() if spec.label == choice)
-            self.add_action(kind, as_child)
+        item = self.tree.currentItem()
+        parts=[];current=item;in_loop=False
+        while current is not None:
+            parts.append(current.text(0))
+            node=getattr(current,"node",None)
+            if node and node["action"] in LOOP_ACTIONS: in_loop=True
+            current=current.parent()
+        dialog = ActionPicker(" → ".join(reversed(parts)) or "流程末尾",in_loop,self)
+        if dialog.exec()==QDialog.DialogCode.Accepted:
+            self.add_action(dialog.selected_action,as_child)
 
     def add_action(self, kind, as_child=False, branch_key=None):
         self._capture()
@@ -445,7 +634,7 @@ class WorkflowEditorDialog(QDialog):
                 self.status_label.setText("已有最终输出，请编辑现有的“输出最终结果”步骤。")
                 self._rebuild(existing)
                 return
-        elif hasattr(item, "branch_nodes"):
+        elif hasattr(item, "branch_nodes") and not (item.path == "cleanup" and not as_child):
             nodes = item.branch_nodes
             index = len(nodes)
         elif as_child and node and ACTIONS[node["action"]].branches:
@@ -466,6 +655,23 @@ class WorkflowEditorDialog(QDialog):
         if kind not in {"output", "module_output", "result"} and nodes is self._workflow["steps"] and nodes and nodes[-1]["action"] in {"output", "module_output", "result"}:
             index = min(index, len(nodes) - 1)
         added = new_action(kind)
+        if nodes is self._cleanup_nodes:
+            if kind not in {"source_output","source_modulation","analyzer_spectrum"}:
+                self.status_label.setText("结束清理只允许关闭 RF、关闭调制和恢复频谱模式。")
+                return
+            if "enabled" in added: added["enabled"]=False
+        identifier=uuid4().hex[:10]
+        if "target" in added: added["target"]="value_"+identifier
+        if "frequency_target" in added: added["frequency_target"]="frequency_"+identifier
+        if "column_key" in added: added["column_key"]="column_"+identifier
+        if "variable" in added: added["variable"]="index_"+identifier
+        if kind=="append":
+            added["target"]="values_"+identifier
+            self.add_variable(added["target"],[])
+        if kind=="if":
+            scope=workflow_scope(self._workflow,getattr(item,"path",""))
+            candidate=next((key for key,info in reversed(list(scope.items())) if info.kind=="number"),None)
+            added["condition"]=(candidate+" > 0") if candidate else "0 > 0"
         nodes.insert(index, added)
         self._rebuild(added)
         self.tabs.setCurrentIndex(0)
@@ -518,6 +724,7 @@ class WorkflowEditorDialog(QDialog):
         self._capture()
         variables = self._initial_variables()
         workflow = deepcopy(self._workflow)
+        if self._cleanup_nodes: workflow["cleanup"] = deepcopy(self._cleanup_nodes)
         workflow.update(name=self.name_edit.text().strip(), variables=variables,
                         max_steps=self.budget_spin.value(), timeout_seconds=self.timeout_spin.value())
         if "initialization" in workflow or self.initialization_combo.currentData() != "auto":

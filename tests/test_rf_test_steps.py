@@ -135,6 +135,20 @@ def item(item_id, step, **parameters):
     return TestItem(item_id, {"name": item_id, "steps": step, **parameters})
 
 
+
+def execute_phase_noise(selected, context):
+    """用新相噪点表验证既有射频测量样本。"""
+    from autotesting.application.method_templates import module_template
+    from autotesting.application.workflow_test_step import WorkflowTestStep
+    from autotesting.application.rf_test_steps import _phase_noise_bounds, StepParameters
+    mode, targets = _phase_noise_bounds(StepParameters(selected),len(selected.parameters['PNOffsetsHz']))
+    workflow=module_template('testPNSteps')
+    names={spec['name'] for spec in workflow['inputs']}
+    values={key:value for key,value in selected.parameters.items() if key in names}
+    values['PNPoints']=[{'offset_hz':offset,'mode':mode,'minimum':lower if lower is not None else -120,
+        'maximum':upper if upper is not None else 0} for offset,(lower,upper) in zip(selected.parameters['PNOffsetsHz'],targets)]
+    return WorkflowTestStep().execute(TestItem(selected.item_id,{'steps':'testWorkflowSteps','Workflow':workflow,'WorkflowInputs':values}),context,inherit_measurement_delay=True)
+
 class RfTestStepsTest(unittest.TestCase):
     def test_four_limit_directions_apply_to_numeric_results(self) -> None:
         target = item("custom", "custom")
@@ -152,10 +166,10 @@ class RfTestStepsTest(unittest.TestCase):
             FakeInstrumentProvider(analyzer=FakeSpectrumAnalyzer(phase_noise={1000: -75})),
             sleep=lambda _seconds: None,
         )
-        self.assertEqual(TestStatus.PASSED, PhaseNoiseTestStep().execute(
+        self.assertEqual(TestStatus.PASSED, execute_phase_noise(
             item("PN", "testPNSteps", **parameters), context()).status)
         parameters["LimitMode"] = "outside"
-        self.assertEqual(TestStatus.FAILED, PhaseNoiseTestStep().execute(
+        self.assertEqual(TestStatus.FAILED, execute_phase_noise(
             item("PN", "testPNSteps", **parameters), context()).status)
         parameters["idealValue"] = [-80]
         with self.assertRaisesRegex(TestStepConfigurationError, "idealValue"):
@@ -166,7 +180,7 @@ class RfTestStepsTest(unittest.TestCase):
                          PNOffsetsHz=[1000, 10000], idealValue=[[-80, -70], [-90, -80]],
                          LimitMode="inside")
         analyzer = FakeSpectrumAnalyzer(phase_noise={1000: -75, 10000: -85})
-        result = PhaseNoiseTestStep().execute(test_item, TestExecutionContext(
+        result = execute_phase_noise(test_item, TestExecutionContext(
             FakeInstrumentProvider(analyzer=analyzer), sleep=lambda _s: None))
         self.assertEqual(TestStatus.PASSED, result.status)
         self.assertEqual([{"minimum": -80.0, "maximum": -70.0},
@@ -343,7 +357,7 @@ class RfTestStepsTest(unittest.TestCase):
         )
 
         waits = []
-        result = PhaseNoiseTestStep().execute(
+        result = execute_phase_noise(
             test_item,
             TestExecutionContext(FakeInstrumentProvider(analyzer=analyzer),
                                  measurement_delay_seconds=1.25, sleep=waits.append),
@@ -374,7 +388,7 @@ class RfTestStepsTest(unittest.TestCase):
             PNRBWHz=100,
         )
         with self.assertRaisesRegex(TestStepConfigurationError, "数量必须与 idealValue 一致"):
-            PhaseNoiseTestStep().execute(test_item, TestExecutionContext(FakeInstrumentProvider()))
+            execute_phase_noise(test_item, TestExecutionContext(FakeInstrumentProvider()))
 
     def test_phase_noise_measures_all_configured_offsets_without_count_limit(self) -> None:
         offsets = [100.0 * (index + 1) for index in range(12)]
@@ -385,7 +399,7 @@ class RfTestStepsTest(unittest.TestCase):
             LimitMode="inside",
         )
 
-        result = PhaseNoiseTestStep().execute(
+        result = execute_phase_noise(
             test_item,
             TestExecutionContext(FakeInstrumentProvider(analyzer=analyzer), sleep=lambda _s: None),
         )

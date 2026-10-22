@@ -1,25 +1,22 @@
 name: 增益平坦度
 variables: {}
 steps:
-- action: validate_parameters
-  method: testDeltSteps
-  parameters:
-    CalcItem: ${CalcItem}
-    idealValue: ${idealValue}
-    LimitMode: ${LimitMode}
-- action: collect
-  kind: measurements
-  parameters:
-    CalcItem: ${CalcItem}
-  unit: dB
-  target: gains
-- action: if
-  condition: len(gains) < 2
-  then:
-  - action: require
-    condition: 'False'
-    message: 增益平坦度至少需要两个测量点
-  else: []
+- action: group
+  label: 测量与计算
+  body:
+  - action: collect
+    kind: measurements
+    parameters:
+      CalcItem: ${CalcItem}
+    unit: dB
+    target: gains
+  - action: if
+    condition: len(gains) < 2
+    then:
+    - action: require
+      condition: 'False'
+      message: 增益平坦度至少需要两个测量点
+    else: []
 - action: result
   expression: round(max(gains) - min(gains), 3)
   unit: dB
@@ -53,11 +50,14 @@ inputs:
   default: maximum
   unit: ''
   choices:
-  - label: 大于目标
+  - label: 至少达到（含边界）
     value: minimum
-  - label: 小于目标
+  - label: 不超过（含边界）
     value: maximum
-  - label: 目标之间
+  - label: 位于区间（含边界）
     value: inside
-  - label: 目标之外
+  - label: 区间之外（不含边界）
     value: outside
+cleanup: []
+checks: []
+schema_version: 3

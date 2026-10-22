@@ -70,6 +70,11 @@ def bindings(value):
 
 def resolve_parameters(value, variables):
     if isinstance(value, dict):
+        if set(value) == {"table", "column"}:
+            table = variables.get(value["table"])
+            if not isinstance(table, list) or not table:
+                raise ConfigurationError("结果列对应的测量点表不能为空")
+            return [row[value["column"]] for row in table]
         return {key: resolve_parameters(member, variables) for key, member in value.items()}
     if isinstance(value, list):
         return [resolve_parameters(member, variables) for member in value]
@@ -151,6 +156,29 @@ def workflow_columns(item):
     output = workflow["steps"][-1]
     columns = [(node["key"], node["label"] or node["key"], "column_key", node["key"])
                for node in walk_nodes(workflow) if node["action"] == "record"]
+    values = resolve_inputs(workflow, item.parameters.get("WorkflowInputs"))
+    from autotesting.application.workflow_tables import table_rows, table_spec
+    def sample_columns(nodes,parents=()):
+        result=[]
+        for node in nodes:
+            if node["action"]=="sample" and node.get("display")=="column":
+                result.append((node["column_key"],node["label"] or item.name,"column_key",node["column_key"]))
+            elif node["action"]=="sample" and node.get("display")=="points":
+                loop=next((parent for parent in reversed(parents) if parent["action"]=="for_table" and node["column"].startswith(parent["variable"]+"_")),None)
+                if loop is None:raise ConfigurationError("按测量点展开结果列需要放在表格循环内，并选择当前行的数值列")
+                key=node["column"][len(loop["variable"])+1:]
+                rows=table_rows(workflow,values,loop["source"],loop["fallback"])
+                entries=[row[key] for row in rows]
+                if not entries or any(type(value) not in (int,float) for value in entries) or len(entries)!=len(set(entries)):
+                    raise ConfigurationError("结果列依据必须是非空、不重复的数值列")
+                for value in entries:
+                    label=(f"{value/1e6:g}MHz" if value>=1e6 else f"{value/1000:g}kHz" if value>=1000 else f"{value:g}Hz") if key=="offset_hz" else f"{value:g}"
+                    result.append((f"{node['column_key']}:{float(value):g}",f"{item.name}_{label}","result_column_"+node["column_key"],float(value)))
+            from autotesting.application.workflow_schema import ACTIONS
+            for branch,_ in ACTIONS[node["action"]].branches:
+                result.extend(sample_columns(node.get(branch,[]),(*parents,node)))
+        return result
+    columns=sample_columns(workflow["steps"])+columns
     if output["action"] == "result":
         values = resolve_inputs(workflow, item.parameters.get("WorkflowInputs"))
         for key, expression in parameter_mapping(output.get("columns", {})).items():

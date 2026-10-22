@@ -38,7 +38,7 @@ class WorkflowEditorTest(unittest.TestCase):
         dialog._fields["expression"].setText("freq / 100")
         dialog.tree.setCurrentItem(dialog._items["1"])
         dialog.add_action("append", as_child=True)
-        dialog._fields["target"].setText("values")
+        dialog._fields["target"].setCurrentIndex(dialog._fields["target"].findData("values"))
         dialog._fields["expression"].setText("gain")
         dialog.tree.setCurrentItem(dialog._items["1"])
         dialog.add_action("statistic")

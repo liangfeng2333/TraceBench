@@ -1,9 +1,9 @@
 """流程动作表；校验、执行器和 Qt 属性编辑器共用。"""
 
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from autotesting.application.workflow_modules import MODULES
-from autotesting.application.workflow_primitives import OPERATIONS
+from autotesting.application.workflow_instruments import INSTRUMENT_STEPS, READINGS, WAITING
 
 
 @dataclass(frozen=True)
@@ -13,6 +13,8 @@ class Field:
     kind: str = "expression"
     default: object = "0"
     choices: tuple = ()
+    unit: str = ""
+    advanced: bool = False
 
 
 @dataclass(frozen=True)
@@ -20,6 +22,10 @@ class Action:
     label: str
     fields: tuple = ()
     branches: tuple = ()
+    category: str = "数据处理"
+    description: str = ""
+    keywords: tuple = ()
+    hidden: bool = False
 
 
 INSTRUMENTS = (("信号源", "signal_source"), ("频谱仪", "spectrum_analyzer"), ("电源", "power_supply"))
@@ -38,10 +44,6 @@ ACTIONS = {
         Field("message", "错误说明", "text", "流程执行条件不满足"))),
     "statistic_input": Action("按输入参数统计列表", (TARGET, Field("source", "列表表达式", default="values"),
         Field("parameter", "统计方式输入参数名", "text", "PowerStatistic"))),
-    "instrument_call": Action("仪器原子操作", (Field("operation", "驱动操作", "choice", "source_preset",
-        tuple((value[0], key) for key, value in OPERATIONS.items())),
-        Field("parameters", "操作参数（${表达式}）", "mapping", {}), TARGET,
-        Field("frequency_target", "峰值频率变量（Hz）", "name", "markerFrequency"))),
     "read_parameter": Action("读取测量点参数", (Field("source", "参数组输入名称", "text", "GainPoints"),
         Field("index", "参数组索引", default="0"), Field("key", "参数名", "text", "SSFreq"),
         Field("default", "未覆盖时的值", default="SSFreq"), TARGET)),
@@ -49,6 +51,7 @@ ACTIONS = {
         (("测量值", "measurements"), ("功耗原始采样", "power"))),
         Field("parameters", "依赖及通道参数", "mapping", {}), UNIT, TARGET)),
     "channel_samples": Action("读取通道采样列表", (Field("channel", "通道", default="1"), TARGET)),
+    "power_samples": Action("读取通道功耗采样", (Field("channel", "电源通道", default="1"), TARGET)),
     "sample": Action("记录测量点", (EXPRESSION, UNIT, Field("label", "测量点名称（可用 {变量名}）", "text", ""),
         Field("metadata", "测量信息", "mapping", {}), Field("judge", "启用判定", "bool", False),
         Field("parameters", "合格门限参数", "mapping", {}), Field("index", "逐点门限索引（-1 为整体）", default="-1"),
@@ -94,12 +97,65 @@ ACTIONS = {
     "for_range": Action("循环：数值范围", (VARIABLE, Field("start", "起始值", default="1000"),
         Field("stop", "终止值（包含）", default="2000"), Field("step", "步进", default="100")), (("body", "循环体"),)),
     "for_each": Action("循环：遍历列表", (VARIABLE, Field("values", "数值列表表达式", default="[1, 2, 3]")), (("body", "循环体"),)),
+    "for_table": Action("循环：测量点表格", (Field("source", "测量点表", "text", "GainPoints"),
+        Field("variable", "当前行", "name", "point"), Field("fallback", "空表时执行默认测量点", "bool", True)), (("body", "每个测量点"),)),
+    "group": Action("流程分组", (Field("label", "分组名称", "text", "仪器准备"),), (("body", "步骤"),)),
     "if": Action("条件判断", (Field("condition", "条件表达式", default="value > 0"),), (("then", "满足时"), ("else", "否则"))),
     "break": Action("退出当前循环"),
     "fail": Action("标记不合格", (Field("message", "不合格原因", "text", "流程条件不满足"),)),
+    "stop": Action("结束流程", (Field("message", "结束原因", "text", "手动结束"),)),
     "output": Action("输出最终结果", (EXPRESSION, UNIT)),
 }
-LOOP_ACTIONS = {"repeat", "for_range", "for_each"}
+LOOP_ACTIONS = {"repeat", "for_range", "for_each", "for_table"}
+CATEGORIES = ("信号源", "频谱仪", "电源", "流程控制", "数据处理", "记录与判定", "通信与高级")
+
+for key, (label, device, _method, definitions) in INSTRUMENT_STEPS.items():
+    fields = [Field(name, title, kind, default, unit=unit) for name, title, kind, default, unit, _scale in definitions]
+    if key in WAITING:
+        seconds = {"source_preset": ".8", "analyzer_preset": ".8", "source_multitone": "2",
+                   "analyzer_phase_noise": ".1", "analyzer_log_plot": ".2", "analyzer_carrier": "18"}[key]
+        fields.append(Field("seconds", "设置后等待", default=seconds, unit="s", advanced=key != "analyzer_carrier"))
+    if key in READINGS:
+        fields.append(TARGET)
+    if key == "analyzer_peak":
+        fields.append(Field("frequency_target", "峰值频率结果", "name", "markerFrequency", advanced=True))
+    category = "信号源" if device == "signal_source" else "频谱仪"
+    ACTIONS[key] = Action(label, tuple(fields), category=category, description=f"{label}，按表单填写设置值或选择流程参数。",
+        keywords=(key, "RF" if key == "source_output" else "", "PN" if "相噪" in label else ""))
+
+# 技术性辅助节点不出现在添加列表中；新模板不使用这些节点。
+for key in ("guard", "validate_parameters", "read_parameter", "module", "module_output", "output", "record", "preset", "statistic_input", "channel_samples"):
+    ACTIONS[key] = replace(ACTIONS[key], hidden=True)
+for key in ("repeat", "for_range", "for_each", "for_table", "if", "break", "wait", "group", "stop"):
+    ACTIONS[key] = replace(ACTIONS[key], category="流程控制")
+for key in ("sample", "result", "require", "fail"):
+    ACTIONS[key] = replace(ACTIONS[key], category="记录与判定")
+for key in ("serial", "scpi_write", "scpi_query"):
+    ACTIONS[key] = replace(ACTIONS[key], category="通信与高级")
+for key in ("power_voltage", "power_output", "power_measure"):
+    ACTIONS[key] = replace(ACTIONS[key], category="电源")
+ACTIONS["sample"] = replace(ACTIONS["sample"], label="记录测量点")
+ACTIONS["sample"] = replace(ACTIONS["sample"], fields=ACTIONS["sample"].fields + (
+    Field("display","结果显示","choice","detail",(("仅记录到测量明细","detail"),("显示为单独结果列","column"),("按测量点展开结果列","points"))),
+    Field("column","结果列依据","text",""),Field("column_key","结果列编号","name","measurement",advanced=True)))
+ACTIONS["result"] = replace(ACTIONS["result"], label="输出最终结果")
+ACTIONS["power_measure"] = replace(ACTIONS["power_measure"], keywords=("功耗","电压","电流","采样","W"))
+ACTIONS["collect"] = replace(ACTIONS["collect"], keywords=("功耗","采样","依赖","测试结果"))
+ACTIONS["break"] = replace(ACTIONS["break"],keywords=("退出循环","停止扫描","break"))
+ACTIONS["for_range"] = replace(ACTIONS["for_range"], fields=ACTIONS["for_range"].fields + (
+    Field("include_stop", "补测终点", "bool", False),))
+ACTIONS["analyzer_configure"] = Action("设置频谱参数", (
+    Field("frequency","中心频率",default="29000",unit="MHz"), Field("span","频宽",default="5",unit="MHz"),
+    Field("reference","参考电平",default="20",unit="dBm")), category="频谱仪",
+    description="一次填写中心频率、频宽和参考电平。循环内可单独使用设置中心频率步骤。",keywords=("频谱","中心","频率","频宽"))
+ACTIONS.pop("guard")
+
+
+def search_actions(query="", category=None):
+    words = query.casefold().split()
+    return [(key, action) for key, action in ACTIONS.items() if not action.hidden
+        and (not category or action.category == category)
+        and all(word in " ".join((action.label, action.category, action.description, *action.keywords)).casefold() for word in words)]
 
 
 def new_action(kind):
@@ -109,10 +165,13 @@ def new_action(kind):
 
 
 def empty_workflow():
-    return {"name": "自定义方法", "variables": {}, "steps": [], "max_steps": 10000, "timeout_seconds": 600}
+    return {"name": "自定义方法", "variables": {}, "steps": [], "max_steps": 10000, "timeout_seconds": 600,
+        "schema_version":3,"cleanup":[new_action("source_modulation"),{**new_action("source_output"),"enabled":False},new_action("analyzer_spectrum")]}
 
 
 def action_summary(node):
+    if node["action"] == "group":
+        return node["label"]
     values = []
     for field in ACTIONS[node["action"]].fields:
         value = node.get(field.key, field.default)
@@ -122,7 +181,8 @@ def action_summary(node):
             value = next((label for label, data in field.choices if data == value), value)
         elif field.kind == "mapping":
             value = f"{len(value)} 项" if isinstance(value, dict) else "待校验"
-        values.append(f"{field.label}: {str(value)[:55]}")
+        if not field.advanced and field.key not in {"metadata", "columns", "index", "labels", "target"}:
+            values.append(f"{field.label}: {str(value)[:55]}" + (f" {field.unit}" if field.unit else ""))
     return "；".join(values).replace("\n", " ")
 
 

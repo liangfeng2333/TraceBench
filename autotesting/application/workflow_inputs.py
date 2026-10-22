@@ -9,7 +9,7 @@ from autotesting.domain.models import ConfigurationError
 
 
 INPUT_TYPES = (("数值", "number"), ("整数", "integer"), ("布尔值", "boolean"), ("数值列表", "list"),
-               ("文本", "text"), ("测试项 ID 列表", "references"), ("结构化参数", "data"))
+               ("文本", "text"), ("测试项 ID 列表", "references"), ("测量点表格", "table"), ("结构化参数", "data"))
 
 
 def validate_data(value, depth=0, budget=None):
@@ -39,7 +39,7 @@ def validate_data(value, depth=0, budget=None):
 def validate_input_value(spec, value):
     name = spec["name"]
     kind = spec["type"]
-    if kind == "data":
+    if kind in {"data", "table"}:
         validate_data(value)
     elif kind not in {"text", "references"}:
         checked_value(value)
@@ -47,10 +47,28 @@ def validate_input_value(spec, value):
              "boolean": type(value) is bool, "list": isinstance(value, list),
              "text": isinstance(value, str) and len(value) <= 4096,
              "references": isinstance(value, list) and len(value) <= 1000 and all(isinstance(v, str) and 0 < len(v) <= 100 for v in value),
-             "data": True}[kind]
+             "data": True, "table": isinstance(value, list) and all(isinstance(row, dict) for row in value)}[kind]
     if not valid:
         label = dict((key, label) for label, key in INPUT_TYPES)[kind]
         raise ConfigurationError(f"输入参数 {name} 必须是{label}")
+    if kind == "table":
+        columns = spec.get("columns", [])
+        if not columns or not isinstance(columns, list) or len(columns) > 30:
+            raise ConfigurationError(f"测量点表 {name} 必须声明 1～30 个列")
+        names = [variable_name(column["name"]) for column in columns]
+        if len(names) != len(set(names)):
+            raise ConfigurationError("测量点表列名称不能重复")
+        for row in value:
+            if set(row) - set(names):
+                raise ConfigurationError(f"测量点表 {name} 存在未知列")
+            for column in columns:
+                if column["name"] in row:
+                    validate_input_value(column, row[column["name"]])
+        for column in columns:
+            if column.get("unique"):
+                members = [row[column["name"]] for row in value if column["name"] in row]
+                if len(members) != len(set(members)):
+                    raise ConfigurationError(f"{column.get('label', column['name'])} 不能重复")
     if kind in {"number", "integer"}:
         if "minimum" in spec and value < spec["minimum"]:
             raise ConfigurationError(f"输入参数 {name} 不能小于 {spec['minimum']}")
@@ -102,7 +120,7 @@ def input_specs(workflow):
         validate_input_value(spec, spec["default"])
         if "advanced" in spec and type(spec["advanced"]) is not bool:
             raise ConfigurationError("高级参数标志必须为布尔值")
-        if spec.get("control", "") not in {"", "channels"}:
+        if spec.get("control", "") not in {"", "channels", "table"}:
             raise ConfigurationError("未知参数控件")
         if spec.get("control") == "channels" and (spec["type"] != "list" or any(type(v) is not int or v not in (1, 2, 3) for v in spec["default"])):
             raise ConfigurationError("电源通道控件必须使用 1～3 的数值列表")

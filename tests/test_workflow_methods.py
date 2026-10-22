@@ -63,7 +63,11 @@ class WorkflowMethodTest(unittest.TestCase):
                 self.assertEqual((direct["value"], direct["status"], direct["expected"], direct["unit"]),
                                  (actual.value, actual.status, actual.expected, actual.unit))
                 from dataclasses import asdict
-                self.assertEqual(direct["measurements"], [asdict(point) for point in actual.measurements])
+                actual_points=[asdict(point) for point in actual.measurements]
+                self.assertEqual(len(direct["measurements"]),len(actual_points))
+                for expected,point in zip(direct["measurements"],actual_points):
+                    point["metadata"]={key:point["metadata"][key] for key in expected["metadata"]}
+                    self.assertEqual(expected,point)
                 self.assertEqual(direct["metadata"], {key: actual.metadata[key] for key in direct["metadata"]})
                 self.assertEqual("Custom", actual.item_id)
 
@@ -146,7 +150,7 @@ class WorkflowMethodTest(unittest.TestCase):
 
     def test_nested_interval_targets_and_reference_inputs_preserve_native_types(self):
         workflow = module_template("testPNSteps")
-        values = {"LimitMode": "inside", "idealValue": [[-70, -60], [-80, -70], [-90, -80], [-100, -90]]}
+        values = {"PNPoints":[{"offset_hz":o,"mode":"inside","minimum":lo,"maximum":hi} for o,(lo,hi) in zip([100,1000,10000,100000],[[-70,-60],[-80,-70],[-90,-80],[-100,-90]])]}
         validate_workflow(workflow, values)
         result = WorkflowTestStep().execute(item(workflow, WorkflowInputs=values), TestExecutionContext(provider(), sleep=lambda _: None))
         self.assertEqual(TestStatus.PASSED, result.status)
@@ -203,7 +207,7 @@ class WorkflowMethodTest(unittest.TestCase):
 
     def test_module_uses_updated_internal_values_instead_of_invalid_initial_values(self):
         template = module_template("testGainSteps")
-        node = action("module", method="testGainSteps", parameters=template["steps"][0]["parameters"], target="measurement")
+        node = action("module", method="testGainSteps", parameters={spec["name"]:"${"+spec["name"]+"}" for spec in template["inputs"]}, target="measurement")
         parameters = module_item(node, resolve_inputs(template)).parameters
         node["parameters"] = {key: value for key, value in parameters.items() if key not in {"steps", "name"}}
         node["parameters"]["SSFreq"] = "${frequency}"

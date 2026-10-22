@@ -47,7 +47,7 @@ class FlowTemplateTest(unittest.TestCase):
 
         workflow = module_template('testPNSteps')
         workflow['steps'][-1]['expression'] = 'min(margins)'
-        self.assertEqual(-5, self.execute(workflow, {'idealValue': [-60, -80, -80, -90]}).value)
+        self.assertEqual(-5, self.execute(workflow, {'PNPoints': [{'offset_hz':o,'mode':'maximum','minimum':-120,'maximum':v} for o,v in zip([100,1000,10000,100000],[-60,-80,-80,-90])]}).value)
 
         workflow = module_template('testPowerSteps')
         stop = next(n for n in walk_nodes(workflow) if n['action'] == 'if' and 'SaturationDeltaDb' in n['condition'])
@@ -63,7 +63,8 @@ class FlowTemplateTest(unittest.TestCase):
         self.assertEqual(2, len(self.execute(workflow, {'SSStopPow': -39}).measurements))
 
         workflow = module_template('testPowerConsumptionSteps')
-        workflow['steps'][2] = {**new_action('statistic'), 'target': 'total', 'source': 'totals', 'mode': 'maximum'}
+        node=next(n for n in walk_nodes(workflow) if n['action']=='statistic' and n['target']=='total')
+        node['mode']='maximum'
         self.assertEqual(4, self.execute(workflow).value)
 
     def test_full_1001_point_scan_and_non_divisible_stop_match_original_grid(self):
@@ -97,7 +98,7 @@ class FlowTemplateTest(unittest.TestCase):
                 self.execute(module_template('testPNSteps'), instruments=instruments)
         instruments.signal_source.return_value.set_modulation_output.assert_called_with(False)
         instruments.signal_source.return_value.set_output.assert_called_with(False)
-        self.assertTrue(any(e['status'] == 'error' and '.cleanup.' in e['step'] for e in caught.exception.workflow_metadata['workflow_trace']))
+        self.assertTrue(any(e['status'] == 'error' and 'cleanup.' in e['step'] for e in caught.exception.workflow_metadata['workflow_trace']))
 
     def test_invalid_template_inputs_and_cleanup_fail_before_instrument_access(self):
         for method, values in (
@@ -112,17 +113,16 @@ class FlowTemplateTest(unittest.TestCase):
                     validate_workflow(module_template(method), values)
                 self.assertEqual([], instruments.mock_calls)
         workflow = module_template('testGainSteps')
-        guard = next(n for n in workflow['steps'] if n['action'] == 'guard')
-        guard['cleanup'][-1]['parameters']['enabled'] = True
+        workflow['cleanup'][-1]['enabled'] = True
         with self.assertRaises(ConfigurationError):
             validate_workflow(workflow)
 
     def test_columns_follow_snapshot_input_values(self):
         workflow = module_template('testPNSteps')
-        selected = item(workflow, WorkflowInputs={'PNOffsetsHz': [200, 2000], 'idealValue': [-60, -70]})
+        selected = item(workflow, WorkflowInputs={'PNPoints':[{'offset_hz':200,'mode':'maximum','minimum':-120,'maximum':-60},{'offset_hz':2000,'mode':'maximum','minimum':-120,'maximum':-70}]})
         columns = workflow_columns(selected)
         self.assertEqual([200, 2000], [c[3] for c in columns])
-        self.assertEqual(['offset_hz', 'offset_hz'], [c[2] for c in columns])
+        self.assertEqual(['result_column_pn', 'result_column_pn'], [c[2] for c in columns])
 
     def test_named_columns_are_not_duplicated_or_counted_as_phase_noise_offsets(self):
         workflow = module_template('testPNSteps')

@@ -27,6 +27,7 @@ from autotesting.application.workflow_schema import empty_workflow
 from autotesting.application.workflow_inputs import parse_input_form
 from autotesting.presentation.windows.workflow_editor_window import WorkflowEditorDialog
 from autotesting.presentation.windows.workflow_inputs_widget import WorkflowInputsWidget
+from autotesting.application.workflow_modules import MODULES
 from autotesting.domain.models import (
     ConfigurationError, PowerControl, ProjectConfig, ProjectInfo, TestItem,
     SERIAL_COMMAND_KEYS, parse_serial_commands,
@@ -175,6 +176,8 @@ class ConfigEditorDialog(QDialog):
             | QAbstractItemView.EditTrigger.AnyKeyPressed
         )
         for step in available_steps:
+            if step in {key for _,key in MODULES}:
+                continue
             self.ui.stepCombo.addItem(f"{STEP_LABELS.get(step, step)} ({step})", step)
         self._reload_methods()
         for item in config.test_items:
@@ -317,7 +320,8 @@ class ConfigEditorDialog(QDialog):
             button.clicked.connect(lambda _checked=False, target=button: self.edit_workflow(target))
             self.ui.parameterTable.setCellWidget(row, 1, button)
         elif key == "WorkflowInputs":
-            widget = WorkflowInputsWidget(yaml.safe_load(value) if value.strip() else {}, self.ui.parameterTable)
+            widget = WorkflowInputsWidget(yaml.safe_load(value) if value.strip() else {}, self.ui.parameterTable,
+                references=[(key,form.get("name",key)) for key,form in self._forms.items() if key!=self._selected_id()])
             widget.layout_changed.connect(lambda target=widget: self._resize_inputs_row(target))
             self.ui.parameterTable.setCellWidget(row, 1, widget)
         elif key == "WorkflowMethod":
@@ -403,7 +407,8 @@ class ConfigEditorDialog(QDialog):
         reference = next((self.ui.parameterTable.cellWidget(row, 1).method_reference for row in range(self.ui.parameterTable.rowCount())
                           if self.ui.parameterTable.item(row, 0).data(Qt.ItemDataRole.UserRole) == "WorkflowMethod"), None)
         dialog = WorkflowEditorDialog(button.workflow if isinstance(button.workflow, dict) else None, self,
-            method_library=self.method_library, method_id=reference["id"] if reference and any(entry["id"] == reference["id"] for entry in self.method_library.entries()) else None)
+            method_library=self.method_library, method_id=reference["id"] if reference and any(entry["id"] == reference["id"] for entry in self.method_library.entries()) else None,
+            references=[(key,form.get("name",key)) for key,form in self._forms.items() if key!=self._selected_id()])
         outcome = dialog.exec()
         self._loading = True
         self._reload_methods()

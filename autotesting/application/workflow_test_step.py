@@ -17,7 +17,9 @@ from autotesting.application.workflow_expressions import (
 )
 from autotesting.application.workflow_schema import ACTIONS, LOOP_ACTIONS, expression_kind
 from autotesting.application.workflow_inputs import resolve_inputs
-from autotesting.application.workflow_primitives import OPERATIONS, primitive_action, bounds
+from autotesting.application.workflow_primitives import primitive_action, bounds
+from autotesting.application.workflow_instruments import INSTRUMENT_STEPS, READINGS, execute_instrument
+from autotesting.application.workflow_tables import table_rows, table_spec
 from autotesting.application.workflow_modules import (bindings, module_item, module_step, parameter_mapping,
     resolve_parameters, validate_parameter_types, walk_nodes, workflow_dependencies, workflow_columns)
 from autotesting.domain.models import ConfigurationError, TestItem, parse_serial_commands
@@ -84,7 +86,9 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                     raise ConfigurationError("未知的流程动作")
                 kind = node["action"]
                 spec = ACTIONS[kind]
-                permitted = {"action", *(f.key for f in spec.fields), *(key for key, _ in spec.branches)}
+                permitted = {"action", "title", *(f.key for f in spec.fields), *(key for key, _ in spec.branches)}
+                if "title" in node and (not isinstance(node["title"],str) or len(node["title"])>100):
+                    raise ConfigurationError("步骤名称最多 100 个字符")
                 if set(node) - permitted:
                     raise ConfigurationError(f"不支持的步骤参数: {', '.join(sorted(set(node) - permitted))}")
                 expressions = {}
@@ -95,13 +99,26 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                     if field.kind == "expression":
                         info = Expression(value, known).infer(known)
                         require_type(info, expression_kind(kind, field.key))
+                        parsed=Expression(value,known)
+                        if all(part.id in {*inputs,*runtime_values,*FUNCTIONS} for part in ast.walk(parsed.node) if isinstance(part,ast.Name)):
+                            constant=parsed.evaluate(initial_values)
+                            info=ValueType(info.kind,info.empty,constant)
+                            if kind in INSTRUMENT_STEPS and (field.key in {"frequency","spacing"} or kind in {
+                                "source_frequency","analyzer_frequency","analyzer_span","analyzer_rbw","analyzer_vbw","analyzer_marker_position"} and field.key=="value") and constant<=0:
+                                raise ConfigurationError(f"{field.label} 必须大于 0")
+                            if field.key=="seconds" and constant<0:
+                                raise ConfigurationError("等待时间不能小于 0")
                         expressions[field.key] = info
                     elif field.kind == "name":
                         variable_name(value)
                     elif field.kind == "choice" and not any(type(value) is type(v) and value == v for _, v in field.choices):
-                        raise ConfigurationError(f"{field.label} 的选项无效")
+                        if isinstance(value, str) and value.startswith("${") and value.endswith("}"):
+                            info = Expression(value[2:-1], known).infer(known)
+                            require_type(info, value_type(field.choices[0][1]).kind)
+                        else:
+                            raise ConfigurationError(f"{field.label} 的选项无效")
                     elif field.kind == "bool" and type(value) is not bool:
-                        raise ConfigurationError(f"{field.label} 必须是布尔值")
+                        require_type(Expression(value, known).infer(known), "boolean")
                     elif field.kind == "text" and (not isinstance(value, str) or len(value) > 4096):
                         raise ConfigurationError(f"{field.label} 必须是最多 4096 字符的文本")
                     elif field.kind == "commands":
@@ -119,25 +136,11 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                     raise ConfigurationError(f"请先初始化列表变量: {node['target']}")
                 if "target" in node and node["target"] in {*inputs, *runtime_values}:
                     raise ConfigurationError("输入参数只读，请使用独立的内部变量保存结果")
-                if kind == "instrument_call":
-                    fields = OPERATIONS[node["operation"]][3]
-                    mapping = parameter_mapping(node["parameters"])
-                    if set(mapping) != set(fields):
-                        raise ConfigurationError(f"仪器操作参数必须为 {', '.join(fields)}")
-                    for key, expected in fields.items():
-                        value = mapping[key]
-                        if isinstance(value, str) and value.startswith("${") and value.endswith("}"):
-                            info = Expression(value[2:-1], known).infer(known)
-                        else:
-                            info = value_type(value)
-                        require_type(info, expected)
-                    if node["frequency_target"] in {*inputs, *runtime_values}:
-                        raise ConfigurationError("频率结果不能覆盖只读输入参数")
-                    if node["operation"] == "analyzer_peak":
-                        name = node["frequency_target"]
-                        if name == node["target"] or name in known and known[name].kind != "number":
-                            raise ConfigurationError("峰值频率需要独立的数值变量")
-                        known[name] = ValueType("number")
+                if kind == "analyzer_peak":
+                    name = node["frequency_target"]
+                    if name in {*inputs, *runtime_values} or name == node["target"] or name in known and known[name].kind != "number":
+                        raise ConfigurationError("峰值频率需要独立的数值结果")
+                    known[name] = ValueType("number")
                 if kind == "read_parameter":
                     if node["source"] not in inputs or not isinstance(inputs[node["source"]], list):
                         raise ConfigurationError("参数组必须引用列表输入")
@@ -150,6 +153,13 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                     if inputs.get(node["parameter"]) not in {"maximum", "minimum", "average", "range", "sum"}:
                         raise ConfigurationError("统计方式输入参数无效")
                 if kind in {"sample", "result"}:
+                    if kind=="sample" and node["display"] in {"column","points"}:
+                        if node["column_key"] in record_keys:raise ConfigurationError("结果列编号不能重复")
+                        record_keys.add(node["column_key"])
+                        if node["display"]=="column" and loop_depth:raise ConfigurationError("循环内请选择按测量点展开结果列")
+                        if node["display"]=="points":
+                            if node["column"] not in known:raise ConfigurationError("请选择当前测量点的数值列")
+                            require_type(known[node["column"]],"number")
                     for label in ("labels",):
                         if node.get(label) and node[label] not in inputs:
                             raise ConfigurationError("测量点名称必须引用输入参数组")
@@ -188,21 +198,21 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                             count = int((Decimal(str(stop)) - Decimal(str(start))) / Decimal(str(step))) + 1
                             if count > budget:
                                 raise ConfigurationError("范围循环次数超过最大执行步数")
-                    body_types = block(node["body"], {**known, node["variable"]: ValueType("number")},
+                    inner = {**known, node["variable"]: ValueType("number")}
+                    if kind == "for_table":
+                        spec = table_spec(workflow, node["source"])
+                        table_rows(workflow, inputs, node["source"], node["fallback"])
+                        for column in spec["columns"]:
+                            alias = node["variable"] + "_" + column["name"]
+                            if alias in known:
+                                raise ConfigurationError("测量点列名与已有结果冲突")
+                            inner[alias] = ValueType(column["type"])
+                    body_types = block(node["body"], inner,
                                        path + ".body", loop_depth + 1, depth + 1)
                     for name in known:
                         known[name] = merge_types(known[name], body_types[name])
-                elif kind == "guard":
-                    if not node["body"] or not node["cleanup"]:
-                        raise ConfigurationError("执行和清理步骤不能为空")
+                elif kind == "group":
                     known = block(node["body"], known, path + ".body", loop_depth, depth + 1)
-                    if any(child.get("action") != "instrument_call" or child.get("operation") not in
-                           {"source_modulation", "source_output", "analyzer_spectrum"} for child in node["cleanup"]):
-                        raise ConfigurationError("清理分支只允许关闭 RF、关闭调制或恢复频谱模式")
-                    for child in node["cleanup"]:
-                        if child["operation"] != "analyzer_spectrum" and child.get("parameters") != {"enabled": False}:
-                            raise ConfigurationError("清理动作必须关闭输出")
-                    block(node["cleanup"], known, path + ".cleanup", loop_depth, depth + 1)
                 elif kind == "if":
                     yes = block(node.get("then", []), known, path + ".then", loop_depth, depth + 1)
                     no = block(node.get("else", []), known, path + ".else", loop_depth, depth + 1)
@@ -249,9 +259,9 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                 if kind in {"dependency_value", "dependency_values"} and not node["reference"].strip():
                     raise ConfigurationError("请填写依赖测试项 ID")
                 if kind in {"set", "statistic", "analyzer_peak", "power_measure", "scpi_query", "module", "dependency_value", "dependency_values",
-                            "instrument_call", "read_parameter", "collect", "channel_samples", "statistic_input", "sample"}:
+                            "read_parameter", "collect", "channel_samples", "power_samples", "statistic_input", "sample", *READINGS}:
                     info = expressions["expression"].variable() if kind == "set" else expressions["default"].variable() if kind == "read_parameter" else ValueType("number")
-                    if kind in {"dependency_values", "collect", "channel_samples"}:
+                    if kind in {"dependency_values", "collect", "channel_samples", "power_samples"}:
                         info = ValueType("list")
                     if info.kind in {"text", "references", "data"}:
                         raise ConfigurationError("内部计算变量只支持数值、布尔值和数值列表；文本输入用于模块参数")
@@ -264,7 +274,28 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                 raise WorkflowValidationError(path, str(exc)) from exc
         return known
 
-    block(steps, {key: value_type(value) for key, value in initial_values.items()})
+    initial_types = {key: value_type(value) for key, value in initial_values.items()}
+    for definition in workflow.get("inputs",[]):
+        if definition["type"]=="table":initial_types[definition["name"]]=ValueType("data")
+    for check in workflow.get("checks", []):
+        condition = Expression(check["condition"], initial_values)
+        require_type(condition.infer(initial_types), "boolean")
+        if not condition.evaluate(initial_values):
+            raise WorkflowValidationError("", check["message"])
+    for definition in workflow.get("inputs", []):
+        if definition["type"] == "table":
+            table_rows(workflow, inputs, definition["name"])
+    block(steps, initial_types)
+    cleanup = workflow.get("cleanup", [])
+    if not isinstance(cleanup, list) or len(cleanup) > 10:
+        raise WorkflowValidationError("cleanup", "结束清理最多 10 项")
+    for node in cleanup:
+        if not isinstance(node, dict) or node.get("action") not in {"source_output", "source_modulation", "analyzer_spectrum"}:
+            raise WorkflowValidationError("cleanup", "结束清理只允许关闭 RF、关闭调制或恢复频谱模式")
+        if node["action"] != "analyzer_spectrum" and node.get("enabled") is not False:
+            raise WorkflowValidationError("cleanup", "清理必须关闭输出")
+    if cleanup:
+        block(cleanup, initial_types, "cleanup")
     if steps[-1].get("action") not in {"output", "module_output", "result"}:
         raise WorkflowValidationError("", "流程最后一步必须为“输出最终结果”")
     temporary = TestItem("validation", {
@@ -278,6 +309,7 @@ def workflow_scope(workflow, selected_path):
     known = {"analyzerOffset": ValueType("number"), "measurementDelay": ValueType("number")}
     try:
         known.update({key: value_type(value) for key, value in resolve_inputs(workflow).items()})
+        known.update({spec["name"]:ValueType("data") for spec in workflow.get("inputs",[]) if spec["type"]=="table"})
     except ConfigurationError:
         pass
     for key, value in workflow.get("variables", {}).items():
@@ -298,13 +330,19 @@ def workflow_scope(workflow, selected_path):
                 found = dict(symbols)
             kind = node.get("action")
             if kind in LOOP_ACTIONS:
-                inner = visit(node.get("body", []), {**symbols, node.get("variable", "index"): ValueType("number")}, path + ".body", depth + 1)
+                loop_symbols = {**symbols, node.get("variable", "index"): ValueType("number")}
+                if kind == "for_table":
+                    try:
+                        for column in table_spec(workflow, node["source"])["columns"]:
+                            loop_symbols[node["variable"] + "_" + column["name"]] = ValueType(column["type"])
+                    except ConfigurationError:
+                        pass
+                inner = visit(node.get("body", []), loop_symbols, path + ".body", depth + 1)
                 for name in symbols:
                     if name in inner and inner[name] != symbols[name]:
                         symbols[name] = ValueType(symbols[name].kind)
-            elif kind == "guard":
+            elif kind == "group":
                 symbols = visit(node.get("body", []), symbols, path + ".body", depth + 1)
-                visit(node.get("cleanup", []), symbols, path + ".cleanup", depth + 1)
             elif kind == "if":
                 yes = visit(node.get("then", []), symbols, path + ".then", depth + 1)
                 no = visit(node.get("else", []), symbols, path + ".else", depth + 1)
@@ -317,16 +355,16 @@ def workflow_scope(workflow, selected_path):
                     info = ValueType("unknown")
                 symbols[node.get("target", "value")] = info
             elif kind in {"statistic", "analyzer_peak", "power_measure", "scpi_query", "module", "dependency_value",
-                          "instrument_call", "sample", "statistic_input"}:
+                          "sample", "statistic_input", *READINGS}:
                 symbols[node.get("target", "value")] = ValueType("number")
-                if kind == "instrument_call" and node.get("operation") == "analyzer_peak":
+                if kind == "analyzer_peak":
                     symbols[node.get("frequency_target", "markerFrequency")] = ValueType("number")
             elif kind == "read_parameter":
                 try:
                     symbols[node["target"]] = Expression(node["default"], symbols).infer(symbols).variable()
                 except ConfigurationError:
                     symbols[node["target"]] = ValueType("unknown")
-            elif kind in {"dependency_values", "collect", "channel_samples"}:
+            elif kind in {"dependency_values", "collect", "channel_samples", "power_samples"}:
                 symbols[node.get("target", "value")] = ValueType("list")
             elif kind == "append" and node.get("target") in symbols:
                 symbols[node["target"]] = ValueType("list", False)
@@ -386,7 +424,7 @@ class WorkflowTestStep:
             return result
         except Exception as exc:
             state = "cancelled" if isinstance(exc, TestExecutionCancelled) else "error"
-            if runner.trace and ".cleanup." in runner.trace[-1]["step"] and runner.trace[-1]["status"] != state:
+            if runner.trace and "cleanup" in runner.trace[-1]["step"] and runner.trace[-1]["status"] != state:
                 runner.trace.append({"step": runner.current_path, "action": runner.current_action,
                     "label": "流程结束", "status": state, "detail": str(exc)})
             runner.report("cancelled" if isinstance(exc, TestExecutionCancelled) else "error", force=True)
@@ -470,7 +508,7 @@ class _WorkflowRunner:
             raise TestExecutionError("流程执行超时")
 
     def evaluate(self, node, field):
-        key = (id(node), field)
+        key = (node["action"], field, node[field])
         if key not in self.expressions:
             self.expressions[key] = Expression(node[field], self.variables)
         return self.expressions[key].evaluate(self.variables)
@@ -478,16 +516,38 @@ class _WorkflowRunner:
     def number(self, node, field):
         return numeric(self.evaluate(node, field))
 
+    def now(self):
+        return time.monotonic()
+
     def execute(self):
+        error = None
         try:
             self.block(self.workflow["steps"])
-        except Exception:
+        except Exception as exc:
+            error = exc
+            raise
+        finally:
+            cleanup_errors = []
+            for index, node in enumerate(self.workflow.get("cleanup", []), 1):
+                if INSTRUMENT_STEPS[node["action"]][1] not in self.touched_instruments:
+                    continue
+                record = {"step": f"cleanup.{index}", "action": node["action"], "label": ACTIONS[node["action"]].label,
+                          "status": "completed", "detail": ""}
+                self.trace.append(record)
+                try:
+                    execute_instrument(self, node, record)
+                except Exception as exc:
+                    record.update(status="error", detail=str(exc))
+                    cleanup_errors.append(exc)
             try:
                 self.close_rf()
             except Exception as exc:
-                logger.warning("流程异常后关闭 RF 失败: %s", exc)
-            raise
-        self.close_rf()
+                cleanup_errors.append(exc)
+            if cleanup_errors:
+                if error:
+                    logger.warning("流程清理失败: %s", cleanup_errors[0])
+                else:
+                    raise cleanup_errors[0]
         return self.output
 
     def close_rf(self):
@@ -516,7 +576,7 @@ class _WorkflowRunner:
                       "elapsed_seconds": time.monotonic() - self.started,
                       "loops": dict(self.loops), "status": "running", "detail": ""}
             self.trace.append(record)
-            self.report(force=kind in {"wait", "serial", "module", "preset", "instrument_call"} or kind.startswith(("source_", "analyzer_", "power_", "scpi_")))
+            self.report(force=kind in {"wait", "serial", "module", "preset", *INSTRUMENT_STEPS} or kind.startswith(("source_", "analyzer_", "power_", "scpi_")))
             logger.info("流程 %s 步骤 %s: %s", self.workflow["name"], path, record["label"])
             try:
                 self.action(node, path, record)
@@ -536,36 +596,30 @@ class _WorkflowRunner:
 
     def action(self, node, path, record):
         kind = node["action"]
-        if kind == "guard":
-            try:
-                self.block(node["body"], path + ".body")
-            finally:
-                # 清理不能被停止请求、超时或步数耗尽打断；每项独立尝试。
-                errors = []
-                import sys
-                active_error = sys.exc_info()[0] is not None
-                for index, cleanup in enumerate(node["cleanup"], 1):
-                    if OPERATIONS[cleanup["operation"]][1] not in self.touched_instruments:
-                        continue
-                    entry = {"step": f"{path}.cleanup.{index}", "action": "instrument_call",
-                        "label": OPERATIONS[cleanup["operation"]][0], "status": "completed", "detail": ""}
-                    self.trace.append(entry)
-                    try:
-                        primitive_action(self, cleanup, entry)
-                    except Exception as exc:
-                        entry.update(status="error", detail=str(exc))
-                        errors.append(exc)
-                if errors:
-                    if active_error:
-                        logger.warning("流程清理失败: %s", errors[0])
-                    else:
-                        raise errors[0]
+        for field in ACTIONS[kind].fields:
+            value = node[field.key]
+            if field.kind == "choice" and isinstance(value,str) and value.startswith("${"):
+                selected = resolve_parameters(value,self.variables)
+                if not any(type(selected) is type(option) and selected==option for _,option in field.choices):
+                    raise ConfigurationError(f"{field.label} 的选项无效")
+                node = {**node,field.key:selected}
+            elif field.kind == "bool" and isinstance(value,str):
+                selected = self.evaluate(node,field.key)
+                if type(selected) is not bool: raise ConfigurationError(f"{field.label} 需要开关值")
+                node = {**node,field.key:selected}
+        if kind == "group":
+            self.block(node["body"], path + ".body")
+        elif kind == "analyzer_configure":
+            for action,field in (("analyzer_frequency","frequency"),("analyzer_span","span"),("analyzer_reference","reference")):
+                execute_instrument(self,{"action":action,"value":node[field]},record)
+        elif kind in INSTRUMENT_STEPS:
+            execute_instrument(self, node, record)
         elif kind == "validate_parameters":
             module_step(node["method"]).validate(module_item({**node, "target": "validation"}, self.variables))
         elif kind == "require":
             if not self.evaluate(node, "condition"):
                 raise ConfigurationError(node["message"])
-        elif kind in {"instrument_call", "read_parameter", "collect", "channel_samples", "sample", "result", "statistic_input"}:
+        elif kind in {"read_parameter", "collect", "channel_samples", "power_samples", "sample", "result", "statistic_input"}:
             primitive_action(self, node, record)
         elif kind in LOOP_ACTIONS:
             self.loop(node, path, record)
@@ -591,8 +645,9 @@ class _WorkflowRunner:
             values = self.evaluate(node, "source")
             if not isinstance(values, list) or not values:
                 raise ConfigurationError("统计需要非空数值列表")
+            mode = resolve_parameters(node["mode"], self.variables)
             value = {"maximum": max, "minimum": min, "average": lambda v: sum(v) / len(v),
-                     "range": lambda v: max(v) - min(v), "sum": sum}[node["mode"]](values)
+                     "range": lambda v: max(v) - min(v), "sum": sum}[mode](values)
             self.variables[node["target"]] = checked_value(value)
             record["detail"] = f"{node['target']} = {value}（{len(values)} 项）"
         elif kind == "wait":
@@ -613,6 +668,8 @@ class _WorkflowRunner:
             if message not in self.failures:
                 self.failures.append(message)
             record["detail"] = message
+        elif kind == "stop":
+            raise TestExecutionCancelled(node["message"])
         elif kind == "output":
             value = self.number(node, "expression")
             self.output = (value, node["unit"])
@@ -689,7 +746,9 @@ class _WorkflowRunner:
 
     def loop(self, node, path, record):
         kind = node["action"]
-        if kind == "for_each":
+        if kind == "for_table":
+            values = table_rows(self.workflow, self.inputs, node["source"], node["fallback"])
+        elif kind == "for_each":
             values = self.evaluate(node, "values")
             if not isinstance(values, list) or not values:
                 raise ConfigurationError("遍历列表不能为空")
@@ -705,7 +764,9 @@ class _WorkflowRunner:
             count = int((Decimal(str(stop)) - Decimal(str(start))) / Decimal(str(step))) + 1
             if count > self.budget:
                 raise ConfigurationError("范围循环次数超过最大执行步数")
-            values = [checked_value(start + i * step) for i in range(count)]
+            values = [checked_value(float(Decimal(str(start)) + i * Decimal(str(step)))) for i in range(count)]
+            if node.get("include_stop") and values[-1] != stop:
+                values.append(stop)
         if len(values) > self.budget:
             raise ConfigurationError("循环次数超过最大执行步数")
         variable = node["variable"]
@@ -713,8 +774,10 @@ class _WorkflowRunner:
         try:
             for index, value in enumerate(values, 1):
                 self.check()
-                self.variables[variable] = value
-                self.loops[variable] = value
+                self.variables[variable] = index - 1 if kind == "for_table" else value
+                if kind == "for_table":
+                    self.variables.update({variable + "_" + key: member for key, member in value.items()})
+                self.loops[variable] = index - 1 if kind == "for_table" else value
                 self.loop_frames[variable] = {"index": index, "count": len(values), "value": value}
                 try:
                     self.block(node["body"], path + ".body")
@@ -723,6 +786,9 @@ class _WorkflowRunner:
                     break
         finally:
             self.variables.pop(variable, None)
+            if kind == "for_table":
+                for column in table_spec(self.workflow, node["source"])["columns"]:
+                    self.variables.pop(variable + "_" + column["name"], None)
             self.loops.pop(variable, None)
             self.loop_frames.pop(variable, None)
 

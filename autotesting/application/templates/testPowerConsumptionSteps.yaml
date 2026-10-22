@@ -4,48 +4,49 @@ variables:
   channelValue: 0
   total: 0
 steps:
-- action: validate_parameters
-  method: testPowerConsumptionSteps
-  parameters:
-    CalcItem: ${CalcItem}
-    PowerStatistic: ${PowerStatistic}
-    PowerChannels: ${PowerChannels}
-    idealValue: ${idealValue}
-    LimitMode: ${LimitMode}
-- action: collect
-  kind: power
-  parameters:
-    CalcItem: ${CalcItem}
-    PowerChannels: ${PowerChannels}
-  unit: ''
-  target: totals
-- action: statistic_input
-  target: total
-  source: totals
-  parameter: PowerStatistic
-- action: for_each
-  variable: channel
-  values: unique(PowerChannels)
+- action: group
+  label: 数据准备
   body:
-  - action: channel_samples
-    channel: channel
-    target: channelValues
-  - action: statistic_input
-    target: channelValue
-    source: channelValues
-    parameter: PowerStatistic
-  - action: sample
-    expression: channelValue
-    unit: W
-    label: CH{channel:g} 功耗{PowerStatistic:label}
-    metadata:
-      channel: ${channel}
-      statistic: ${PowerStatistic}
-    judge: false
-    parameters: {}
-    index: '-1'
-    labels: ''
-    target: margin
+  - action: collect
+    kind: power
+    parameters:
+      CalcItem: ${CalcItem}
+      PowerChannels: ${PowerChannels}
+    unit: ''
+    target: totals
+  - action: statistic
+    target: total
+    source: totals
+    mode: ${PowerStatistic}
+- action: group
+  label: 数据统计
+  body:
+  - action: for_each
+    variable: channel
+    values: unique(PowerChannels)
+    body:
+    - action: power_samples
+      channel: channel
+      target: channelValues
+    - action: statistic
+      target: channelValue
+      source: channelValues
+      mode: ${PowerStatistic}
+    - action: sample
+      expression: channelValue
+      unit: W
+      label: CH{channel:g} 功耗{PowerStatistic:label}
+      metadata:
+        channel: ${channel}
+        statistic: ${PowerStatistic}
+      judge: false
+      parameters: {}
+      index: '-1'
+      labels: ''
+      target: margin
+      display: detail
+      column: ''
+      column_key: measurement
 - action: result
   expression: total
   unit: W
@@ -99,11 +100,14 @@ inputs:
   default: maximum
   unit: ''
   choices:
-  - label: 大于目标
+  - label: 至少达到（含边界）
     value: minimum
-  - label: 小于目标
+  - label: 不超过（含边界）
     value: maximum
-  - label: 目标之间
+  - label: 位于区间（含边界）
     value: inside
-  - label: 目标之外
+  - label: 区间之外（不含边界）
     value: outside
+cleanup: []
+checks: []
+schema_version: 3

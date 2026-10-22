@@ -245,8 +245,7 @@ class WorkflowOptimizationWidgetTest(unittest.TestCase):
         dialog = WorkflowEditorDialog(workflow)
         self.addCleanup(dialog.close)
         target = dialog._fields["target"]
-        self.assertEqual({"values"}, set(target.symbols))
-        self.assertEqual(1, target.completer.model().rowCount())
+        self.assertEqual(["values"], [target.itemData(i) for i in range(target.count())])
         edit = dialog._fields["expression"]
         edit.setText("points + scalar")
         self.assertTrue(any("数值" in label.text() and "#bd2525" in label.styleSheet()

@@ -1,84 +1,88 @@
 project:
   name: 自定义流程示例
-  version: "1.0"
+  version: '1.0'
   description: 扫频增益示例；使用前按实际被测设备调整频率、功率和门限，并连接仪器。
 testProgress:
-  - CustomGain:
-      name: 自定义扫频增益
-      steps: testWorkflowSteps
-      idealValue: 25
-      LimitMode: minimum
-      Workflow:
-        name: 扫频采集并计算平均增益
-        max_steps: 10000
-        timeout_seconds: 600
-        inputs:
-          - name: input_power
-            label: 输入功率
-            type: number
-            default: -40
-            unit: dBm
-            minimum: -100
-            maximum: 0
-          - name: minimum_gain
-            label: 单点最低增益
-            type: number
-            default: 25
-            unit: dB
-          - name: frequencies
-            label: 扫描频率
-            type: list
-            default: [1400, 1500, 1600]
-            unit: MHz
-          - name: settle_seconds
-            label: 稳定等待
-            type: number
-            default: 0.2
-            unit: s
-            minimum: 0
-            maximum: 60
-        variables:
-          gains: []
-        steps:
-          - action: source_output
-            enabled: false
-          - action: source_power
-            value: input_power
-          - action: analyzer_span
-            value: "5"
-          - action: analyzer_reference
-            value: "20"
-          - action: for_each
-            variable: freq
-            values: frequencies
-            body:
-              - action: source_frequency
-                value: freq
-              - action: analyzer_frequency
-                value: freq + 27600
-              - action: source_output
-                enabled: true
-              - action: wait
-                seconds: settle_seconds
-              - action: analyzer_peak
-                target: measured_power
-              - action: set
-                target: gain
-                expression: measured_power - input_power
-              - action: append
-                target: gains
-                expression: gain
-              - action: if
-                condition: gain < minimum_gain
-                then:
-                  - action: fail
-                    message: 存在低于门限的增益点
-                  - action: break
-                else: []
-          - action: statistic
-            target: average_gain
-            source: gains
-            mode: average
-          - action: output
-            expression: round(average_gain, 3)
-            unit: dB
+- CustomGain:
+    name: 自定义扫频增益
+    steps: testWorkflowSteps
+    idealValue: 25
+    LimitMode: minimum
+    Workflow:
+      name: 扫频采集并计算平均增益
+      max_steps: 10000
+      timeout_seconds: 600
+      inputs:
+      - name: input_power
+        label: 输入功率
+        type: number
+        default: -40
+        unit: dBm
+        minimum: -100
+        maximum: 0
+      - name: minimum_gain
+        label: 单点最低增益
+        type: number
+        default: 25
+        unit: dB
+      - name: frequencies
+        label: 扫描频率
+        type: list
+        default:
+        - 1400
+        - 1500
+        - 1600
+        unit: MHz
+      - name: settle_seconds
+        label: 稳定等待
+        type: number
+        default: 0.2
+        unit: s
+        minimum: 0
+        maximum: 60
+      variables:
+        gains: []
+      steps:
+      - action: source_output
+        enabled: false
+      - action: source_power
+        value: input_power
+      - action: analyzer_span
+        value: '5'
+      - action: analyzer_reference
+        value: '20'
+      - action: for_each
+        variable: freq
+        values: frequencies
+        body:
+        - action: source_frequency
+          value: freq
+        - action: analyzer_frequency
+          value: freq + 27600
+        - action: source_output
+          enabled: true
+        - action: wait
+          seconds: settle_seconds
+        - action: analyzer_peak
+          target: measured_power
+          frequency_target: markerFrequency
+        - action: set
+          target: gain
+          expression: measured_power - input_power
+        - action: append
+          target: gains
+          expression: gain
+        - action: if
+          condition: gain < minimum_gain
+          then:
+          - action: fail
+            message: 存在低于门限的增益点
+          - action: break
+          else: []
+      - action: statistic
+        target: average_gain
+        source: gains
+        mode: average
+      - action: output
+        expression: round(average_gain, 3)
+        unit: dB

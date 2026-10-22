@@ -21,7 +21,7 @@ def module_template(method):
 
 
 def builtin_methods():
-    return [{"id": "builtin." + method, "name": name, "version": 2, "workflow": module_template(method), "builtin": True}
+    return [{"id": "builtin." + method, "name": name, "version": 3, "workflow": module_template(method), "builtin": True}
             for name, method in MODULES]
 
 
