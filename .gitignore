@@ -1,0 +1,16 @@
+.venv/
+.idea/
+__pycache__/
+*.py[cod]
+*.log
+logs/
+build/
+dist/
+*.egg-info/
+work/
+tmp*/
+*.bak
+.env*
+ReportTemplates/
+configs/products/
+test-history.csv

@@ -1,0 +1,241 @@
+"""四种仪器驱动的 SCPI 命令测试，不访问真实硬件。"""
+
+import unittest
+
+from drivers.agilent_e8251a import AgilentE8251A
+from drivers.keysight_n9020a import KeysightN9020A
+from drivers.rigol_dp832 import RigolDP832
+from drivers.scpi_instrument import InstrumentDriverError, InstrumentIdentity
+from drivers.unit_udp3305s_e import UniTUDP3305SE
+
+
+class FakeVisaResource:
+    def __init__(self, responses=None) -> None:
+        self.resource_name = "TCPIP0::192.168.1.2::inst0::INSTR"
+        self.timeout = 3000
+        self.responses = dict(responses or {})
+        self.writes = []
+        self.queries = []
+        self.closed = False
+
+    def write(self, command: str) -> int:
+        self.writes.append(command)
+        return len(command)
+
+    def read(self) -> str:
+        return "response"
+
+    def query(self, command: str) -> str:
+        self.queries.append(command)
+        response = self.responses.get(command, "0")
+        if isinstance(response, Exception):
+            raise response
+        return str(response)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class AgilentE8251ATest(unittest.TestCase):
+    def test_configures_cw_safely_and_controls_rf_output(self) -> None:
+        resource = FakeVisaResource({"OUTP:STAT?": "1"})
+        driver = AgilentE8251A(resource)
+
+        driver.configure_cw(1.4e9, -40)
+        driver.set_output(True)
+
+        self.assertEqual(
+            [
+                "OUTP:STAT OFF",
+                "SOUR:FREQ:CW 1400000000 HZ",
+                "SOUR:POW:LEV:IMM:AMPL -40 DBM",
+                "OUTP:STAT ON",
+            ],
+            resource.writes,
+        )
+        self.assertTrue(driver.is_output_enabled())
+
+    def test_rejects_non_finite_power(self) -> None:
+        with self.assertRaises(InstrumentDriverError):
+            AgilentE8251A(FakeVisaResource()).set_power_dbm(float("nan"))
+
+    def test_configures_delphi_compatible_internal_multitone(self) -> None:
+        resource = FakeVisaResource()
+        driver = AgilentE8251A(resource)
+
+        driver.preset()
+        driver.configure_multitone_arb(5e6, 2)
+
+        self.assertEqual(
+            [
+                "SYST:PRES",
+                "OUTP:MOD ON",
+                "SOUR:RAD:MTON:ARB ON",
+                "SOUR:RAD:MTON:ARB:SETUP:TABLE:FSP 5000000 HZ",
+                "SOUR:RAD:MTON:ARB:SETUP:TABLE:NTONES 2",
+            ],
+            resource.writes,
+        )
+
+
+class KeysightN9020ATest(unittest.TestCase):
+    def test_configures_analyzer_and_reads_peak_marker(self) -> None:
+        resource = FakeVisaResource(
+            {
+                "INIT:IMM;*OPC?": "1",
+                "CALC:MARK1:X?": "2.9E10",
+                "CALC:MARK1:Y?": "-32.5",
+            }
+        )
+        driver = KeysightN9020A(resource)
+
+        driver.select_spectrum_analyzer()
+        driver.set_center_frequency_hz(29e9)
+        driver.set_span_hz(5e6)
+        driver.set_reference_level_dbm(35)
+        driver.single_sweep()
+        marker = driver.peak_marker()
+
+        self.assertEqual(29e9, marker.frequency_hz)
+        self.assertEqual(-32.5, marker.amplitude_dbm)
+        self.assertIn("INST:SEL SA", resource.writes)
+        self.assertIn("SENS:FREQ:CENT 29000000000 HZ", resource.writes)
+        self.assertIn("SENS:FREQ:SPAN 5000000 HZ", resource.writes)
+        self.assertIn("DISP:WIND:TRAC:Y:RLEV 35 DBM", resource.writes)
+        self.assertIn("INIT:CONT OFF", resource.writes)
+        self.assertIn("CALC:MARK1:MAX", resource.writes)
+
+    def test_reads_ascii_trace(self) -> None:
+        resource = FakeVisaResource({"TRAC:DATA? TRACE1": "-90,-80.5,-91"})
+        self.assertEqual(
+            [-90.0, -80.5, -91.0],
+            KeysightN9020A(resource).trace_data_dbm(),
+        )
+
+    def test_sets_analyzer_amplitude_offset_for_external_attenuation(self) -> None:
+        resource = FakeVisaResource({"DISP:WIND:TRAC:Y:RLEV:OFFS?": "20"})
+        driver = KeysightN9020A(resource)
+
+        driver.set_amplitude_offset_db(20)
+
+        self.assertIn("DISP:WIND:TRAC:Y:RLEV:OFFS 20 DB", resource.writes)
+        self.assertEqual(20.0, driver.get_amplitude_offset_db())
+
+    def test_reads_noise_marker_density(self) -> None:
+        resource = FakeVisaResource({"CALC:MARK2:Y?": "-118.5"})
+
+        marker = KeysightN9020A(resource).noise_marker_at(29_001_000_000, marker=2)
+
+        self.assertEqual(-118.5, marker.amplitude_dbm)
+        self.assertIn("CALC:MARK2:X 29001000000 HZ", resource.writes)
+        self.assertIn("CALC:MARK2:FUNC NOIS", resource.writes)
+
+    def test_controls_phase_noise_log_plot_and_reads_offset_marker(self) -> None:
+        resource = FakeVisaResource({"CALC:LPL:MARK1:Y?": "-83.25"})
+        driver = KeysightN9020A(resource)
+
+        driver.select_phase_noise()
+        driver.configure_phase_noise_log_plot()
+        driver.set_phase_noise_decade_table(True)
+        driver.set_phase_noise_averaging(False)
+        driver.search_phase_noise_carrier()
+        value = driver.phase_noise_marker_at(10_000)
+
+        self.assertEqual(-83.25, value)
+        self.assertIn("INST:SEL PNOISE", resource.writes)
+        self.assertIn("CONF:LPL", resource.writes)
+        self.assertIn("FREQ:CARR:SEAR", resource.writes)
+        self.assertIn("CALC:LPL:MARK1:X 10000 HZ", resource.writes)
+
+    def test_reads_delta_marker_at_relative_offset(self) -> None:
+        resource = FakeVisaResource({"CALC:MARK1:Y?": "-27.5"})
+
+        value = KeysightN9020A(resource).delta_marker_at_offset(-5e6)
+
+        self.assertEqual(-27.5, value)
+        self.assertIn("CALC:MARK1:MODE DELT", resource.writes)
+        self.assertIn("CALC:MARK1:X -5000000 HZ", resource.writes)
+
+        KeysightN9020A(resource).reset_marker_mode()
+        self.assertIn("CALC:MARK1:MODE OFF", resource.writes)
+
+
+class RigolDP832Test(unittest.TestCase):
+    def test_configures_channel_safely_and_measures_all(self) -> None:
+        resource = FakeVisaResource({"MEAS:ALL? CH1": "12.0,0.5,6.0"})
+        driver = RigolDP832(resource)
+
+        driver.configure_channel(1, 12.0, 1.5)
+        driver.set_output(1, True)
+        measurement = driver.measure_all(1)
+
+        self.assertEqual(
+            ["OUTP CH1,OFF", "SOUR1:VOLT 12", "SOUR1:CURR 1.5", "OUTP CH1,ON"],
+            resource.writes,
+        )
+        self.assertEqual(12.0, measurement.voltage_v)
+        self.assertEqual(0.5, measurement.current_a)
+        self.assertEqual(6.0, measurement.power_w)
+
+    def test_validates_dp832_channel_limits(self) -> None:
+        driver = RigolDP832(FakeVisaResource())
+        with self.assertRaises(InstrumentDriverError):
+            driver.set_voltage(3, 6.0)
+        with self.assertRaises(InstrumentDriverError):
+            driver.set_current(1, 4.0)
+
+
+class UniTUDP3305SETest(unittest.TestCase):
+    def test_selects_channel_before_each_operation(self) -> None:
+        resource = FakeVisaResource(
+            {
+                "MEAS:VOLT?": "5.0",
+                "MEAS:CURR?": "0.2",
+                "MEAS:POWE?": "1.0",
+            }
+        )
+        driver = UniTUDP3305SE(resource)
+
+        driver.configure_channel(3, 5.0, 1.0)
+        driver.set_output(3, True)
+        measurement = driver.measure_all(3)
+
+        self.assertEqual(
+            [
+                "INST CH3",
+                "OUTP OFF",
+                "INST CH3",
+                "SOUR:VOLT 5",
+                "INST CH3",
+                "SOUR:CURR 1",
+                "INST CH3",
+                "OUTP ON",
+                "INST CH3",
+            ],
+            resource.writes,
+        )
+        self.assertEqual(5.0, measurement.voltage_v)
+        self.assertEqual(0.2, measurement.current_a)
+        self.assertEqual(1.0, measurement.power_w)
+
+    def test_computes_channel_three_power_from_voltage_and_current(self) -> None:
+        resource = FakeVisaResource({"MEAS:VOLT?": "5.0", "MEAS:CURR?": "0.2"})
+        measurement = UniTUDP3305SE(resource).measure_all(3)
+
+        self.assertEqual(1.0, measurement.power_w)
+        self.assertNotIn("MEAS:POWE?", resource.queries)
+
+    def test_does_not_expose_fixed_usb_channel_four(self) -> None:
+        with self.assertRaisesRegex(InstrumentDriverError, "1、2 或 3"):
+            UniTUDP3305SE(FakeVisaResource()).set_output(4, True)
+
+
+class InstrumentIdentityTest(unittest.TestCase):
+    def test_parses_standard_idn_response(self) -> None:
+        identity = InstrumentIdentity.parse("Agilent Technologies,E8251A,US123,A.01")
+        self.assertEqual("E8251A", identity.model)
+        self.assertEqual("US123", identity.serial_number)
+
+
+if __name__ == "__main__":
+    unittest.main()

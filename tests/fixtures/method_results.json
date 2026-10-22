@@ -1,0 +1,940 @@
+{
+  "testDeltSteps": {
+    "item_id": "measurement",
+    "name": "measurement",
+    "step_name": "testDeltSteps",
+    "status": "passed",
+    "value": 2.0,
+    "unit": "dB",
+    "expected": 3.0,
+    "measurements": [
+      {
+        "name": "Gain1",
+        "value": 30.0,
+        "unit": "dB",
+        "limit": null,
+        "passed": null,
+        "metadata": {}
+      },
+      {
+        "name": "Gain2",
+        "value": 32.0,
+        "unit": "dB",
+        "limit": null,
+        "passed": null,
+        "metadata": {}
+      }
+    ],
+    "message": "增益平坦度 2.000 dB，最大允许 3.000 dB",
+    "metadata": {
+      "minimum_gain_db": 30.0,
+      "maximum_gain_db": 32.0
+    }
+  },
+  "testGainSteps": {
+    "item_id": "measurement",
+    "name": "measurement",
+    "step_name": "testGainSteps",
+    "status": "passed",
+    "value": 35.0,
+    "unit": "dB",
+    "expected": 25.0,
+    "measurements": [
+      {
+        "name": "measurement",
+        "value": 35.0,
+        "unit": "dB",
+        "limit": 25.0,
+        "passed": true,
+        "metadata": {
+          "input_frequency_hz": 1400000000.0,
+          "output_frequency_hz": 29000000000.0,
+          "input_power_dbm": -40.0,
+          "output_power_dbm": -5,
+          "minimum": 25.0,
+          "maximum": null
+        }
+      }
+    ],
+    "message": "增益 35.000 dB，最低要求 25.000 dB",
+    "metadata": {}
+  },
+  "testIMDSteps": {
+    "item_id": "measurement",
+    "name": "measurement",
+    "step_name": "testIMDSteps",
+    "status": "failed",
+    "value": -40.0,
+    "unit": "dB",
+    "expected": {
+      "minimum": -35.0,
+      "maximum": -35.0
+    },
+    "measurements": [
+      {
+        "name": "双音基波 Pin -40.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -40.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -39.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -39.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -39.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -39.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -38.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -38.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -38.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -38.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -37.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -37.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -37.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -37.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -36.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -36.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -36.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -36.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -35.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -35.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -35.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -35.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -34.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -34.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -34.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -34.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -33.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -33.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -33.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -33.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -32.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -32.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -32.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -32.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -31.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -31.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -31.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -31.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -30.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -30.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -30.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -30.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -29.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -29.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -29.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -29.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -28.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -28.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -28.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -28.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -27.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -27.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -27.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -27.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -26.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -26.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -26.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -26.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -25.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -25.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -25.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -25.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -24.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -24.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -24.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -24.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -23.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -23.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -23.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -23.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -22.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -22.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -22.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -22.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -21.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -21.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -21.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -21.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -20.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -20.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -20.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -20.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -19.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -19.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -19.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -19.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -18.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -18.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -18.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -18.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -17.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -17.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -17.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -17.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -16.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -16.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -16.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -16.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -15.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -15.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -15.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -15.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -14.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -14.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -14.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -14.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -13.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -13.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -13.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -13.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -12.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -12.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -12.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -12.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -11.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -11.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -11.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -11.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -10.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -10.5,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "双音基波 Pin -10.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -10.0,
+          "frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "IMD3 Delta Marker",
+        "value": -40.0,
+        "unit": "dB",
+        "limit": -35.0,
+        "passed": false,
+        "metadata": {
+          "delta_offset_hz": -1000000.0,
+          "minimum": -35.0,
+          "maximum": -35.0
+        }
+      }
+    ],
+    "message": "IMD3 -40.000 dB，要求 -35.000～-35.000 dB",
+    "metadata": {
+      "tone_spacing_hz": 1000000.0,
+      "source_power_dbm": -10.0,
+      "target_output_dbm": 20.0,
+      "target_reached": false
+    }
+  },
+  "testPNSteps": {
+    "item_id": "measurement",
+    "name": "measurement",
+    "step_name": "testPNSteps",
+    "status": "passed",
+    "value": -5.0,
+    "unit": "dB margin",
+    "expected": [
+      -60.0,
+      -70.0,
+      -80.0,
+      -90.0
+    ],
+    "measurements": [
+      {
+        "name": "100 Hz offset",
+        "value": -65.0,
+        "unit": "dBc/Hz",
+        "limit": -60.0,
+        "passed": true,
+        "metadata": {
+          "offset_hz": 100.0,
+          "limit_mode": "maximum",
+          "lower_limit": null,
+          "upper_limit": -60.0
+        }
+      },
+      {
+        "name": "1000 Hz offset",
+        "value": -75.0,
+        "unit": "dBc/Hz",
+        "limit": -70.0,
+        "passed": true,
+        "metadata": {
+          "offset_hz": 1000.0,
+          "limit_mode": "maximum",
+          "lower_limit": null,
+          "upper_limit": -70.0
+        }
+      },
+      {
+        "name": "10000 Hz offset",
+        "value": -85.0,
+        "unit": "dBc/Hz",
+        "limit": -80.0,
+        "passed": true,
+        "metadata": {
+          "offset_hz": 10000.0,
+          "limit_mode": "maximum",
+          "lower_limit": null,
+          "upper_limit": -80.0
+        }
+      },
+      {
+        "name": "100000 Hz offset",
+        "value": -95.0,
+        "unit": "dBc/Hz",
+        "limit": -90.0,
+        "passed": true,
+        "metadata": {
+          "offset_hz": 100000.0,
+          "limit_mode": "maximum",
+          "lower_limit": null,
+          "upper_limit": -90.0
+        }
+      }
+    ],
+    "message": "相噪共 4 个偏移点，最差限值裕量 -5.000 dB",
+    "metadata": {
+      "offsets_hz": [
+        100.0,
+        1000.0,
+        10000.0,
+        100000.0
+      ],
+      "measurement_mode": "PNOISE Log Plot"
+    }
+  },
+  "testPowerConsumptionSteps": {
+    "item_id": "measurement",
+    "name": "measurement",
+    "step_name": "testPowerConsumptionSteps",
+    "status": "passed",
+    "value": 3.0,
+    "unit": "W",
+    "expected": 10.0,
+    "measurements": [
+      {
+        "name": "CH1 功耗平均值",
+        "value": 3.0,
+        "unit": "W",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "channel": 1,
+          "statistic": "average"
+        }
+      }
+    ],
+    "message": "功耗平均值: 3.000 W（2 次采样）；CH1: 3.000 W",
+    "metadata": {
+      "statistic": "average",
+      "channels": [
+        1
+      ],
+      "dependencies": [
+        "Gain1",
+        "Gain2"
+      ],
+      "sample_count": 2,
+      "channel_statistics_w": {
+        "1": 3.0
+      },
+      "dependency_power_samples": [
+        {
+          "item_id": "Gain1",
+          "elapsed_seconds": 0,
+          "channels": {
+            "1": 2.0
+          }
+        },
+        {
+          "item_id": "Gain2",
+          "elapsed_seconds": 0,
+          "channels": {
+            "1": 4.0
+          }
+        }
+      ]
+    }
+  },
+  "testPowerSteps": {
+    "item_id": "measurement",
+    "name": "measurement",
+    "step_name": "testPowerSteps",
+    "status": "failed",
+    "value": -5,
+    "unit": "dBm",
+    "expected": 25.0,
+    "measurements": [
+      {
+        "name": "Pin -40.000 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": null,
+        "passed": null,
+        "metadata": {
+          "source_power_dbm": -40.0,
+          "input_power_dbm": -40.0,
+          "output_increment_db": null,
+          "marker_frequency_hz": 29000000000.0
+        }
+      },
+      {
+        "name": "Pin -39.500 dBm",
+        "value": -5,
+        "unit": "dBm",
+        "limit": 25.0,
+        "passed": false,
+        "metadata": {
+          "source_power_dbm": -39.5,
+          "input_power_dbm": -39.5,
+          "output_increment_db": 0,
+          "marker_frequency_hz": 29000000000.0
+        }
+      }
+    ],
+    "message": "饱和输出功率 -5.000 dBm，最低要求 25.000 dBm",
+    "metadata": {
+      "saturation_detected": true,
+      "saturation_delta_db": 0,
+      "saturation_threshold_db": 0.25
+    }
+  }
+}

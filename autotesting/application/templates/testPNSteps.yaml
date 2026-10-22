@@ -1,0 +1,232 @@
+name: 相位噪声
+variables:
+  margins: []
+  offsetIndex: 0
+steps:
+- action: validate_parameters
+  method: testPNSteps
+  parameters:
+    SSFreq: ${SSFreq}
+    SSPow: ${SSPow}
+    PNOffsetsHz: ${PNOffsetsHz}
+    SettlingTime: ${SettlingTime}
+    PhaseNoiseApplicationTime: ${PhaseNoiseApplicationTime}
+    PhaseNoiseConfigTime: ${PhaseNoiseConfigTime}
+    CarrierSearchTime: ${CarrierSearchTime}
+    MarkerSettlingTime: ${MarkerSettlingTime}
+    idealValue: ${idealValue}
+    LimitMode: ${LimitMode}
+- action: guard
+  body:
+  - action: instrument_call
+    operation: source_preset
+    parameters: {}
+    target: changed
+    frequency_target: markerFrequency
+  - action: instrument_call
+    operation: source_cw
+    parameters:
+      frequency_hz: ${SSFreq * 1000000}
+      power_dbm: ${SSPow}
+    target: changed
+    frequency_target: markerFrequency
+  - action: instrument_call
+    operation: source_modulation
+    parameters:
+      enabled: false
+    target: changed
+    frequency_target: markerFrequency
+  - action: instrument_call
+    operation: source_output
+    parameters:
+      enabled: true
+    target: changed
+    frequency_target: markerFrequency
+  - action: wait
+    seconds: SettlingTime
+  - action: instrument_call
+    operation: analyzer_preset
+    parameters: {}
+    target: changed
+    frequency_target: markerFrequency
+  - action: instrument_call
+    operation: analyzer_phase_noise
+    parameters: {}
+    target: changed
+    frequency_target: markerFrequency
+  - action: if
+    condition: changed > 0
+    then:
+    - action: wait
+      seconds: PhaseNoiseApplicationTime
+    else: []
+  - action: instrument_call
+    operation: analyzer_log_plot
+    parameters: {}
+    target: changed
+    frequency_target: markerFrequency
+  - action: if
+    condition: changed > 0
+    then:
+    - action: wait
+      seconds: PhaseNoiseConfigTime
+    else: []
+  - action: instrument_call
+    operation: analyzer_decades
+    parameters:
+      enabled: true
+    target: changed
+    frequency_target: markerFrequency
+  - action: instrument_call
+    operation: analyzer_averaging
+    parameters:
+      enabled: false
+    target: changed
+    frequency_target: markerFrequency
+  - action: instrument_call
+    operation: analyzer_carrier
+    parameters: {}
+    target: changed
+    frequency_target: markerFrequency
+  - action: wait
+    seconds: CarrierSearchTime
+  - action: for_each
+    variable: offset
+    values: PNOffsetsHz
+    body:
+    - action: instrument_call
+      operation: analyzer_marker_position
+      parameters:
+        offset_hz: ${offset}
+      target: changed
+      frequency_target: markerFrequency
+    - action: wait
+      seconds: MarkerSettlingTime + measurementDelay
+    - action: instrument_call
+      operation: analyzer_marker_read
+      parameters: {}
+      target: noise
+      frequency_target: markerFrequency
+    - action: sample
+      expression: round(noise, 3)
+      unit: dBc/Hz
+      label: '{offset:g} Hz offset'
+      metadata:
+        offset_hz: ${offset}
+      judge: true
+      parameters:
+        idealValue: ${idealValue}
+        LimitMode: ${LimitMode}
+      index: offsetIndex
+      labels: ''
+      target: margin
+    - action: append
+      target: margins
+      expression: margin
+    - action: set
+      target: offsetIndex
+      expression: offsetIndex + 1
+  cleanup:
+  - action: instrument_call
+    operation: analyzer_spectrum
+    parameters: {}
+    target: changed
+    frequency_target: markerFrequency
+  - action: instrument_call
+    operation: source_modulation
+    parameters:
+      enabled: false
+    target: changed
+    frequency_target: markerFrequency
+  - action: instrument_call
+    operation: source_output
+    parameters:
+      enabled: false
+    target: changed
+    frequency_target: markerFrequency
+- action: result
+  expression: max(margins)
+  unit: dB margin
+  judgment: all
+  parameters: {}
+  metadata:
+    offsets_hz: ${PNOffsetsHz}
+    measurement_mode: PNOISE Log Plot
+  columns:
+    offset_hz: ${PNOffsetsHz}
+max_steps: 10000
+timeout_seconds: 600
+initialization: auto
+inputs:
+- name: SSFreq
+  label: 信号源频率
+  type: number
+  default: 1400
+  unit: MHz
+- name: SSPow
+  label: 信号源功率
+  type: number
+  default: -40
+  unit: dBm
+- name: PNOffsetsHz
+  label: 相噪频偏点
+  type: list
+  default:
+  - 100
+  - 1000
+  - 10000
+  - 100000
+  unit: Hz
+- name: SettlingTime
+  label: 稳定等待
+  type: number
+  default: 0.1
+  unit: s
+  advanced: true
+- name: PhaseNoiseApplicationTime
+  label: 相噪应用切换等待
+  type: number
+  default: 0.1
+  unit: s
+  advanced: true
+- name: PhaseNoiseConfigTime
+  label: 相噪配置等待
+  type: number
+  default: 0.2
+  unit: s
+  advanced: true
+- name: CarrierSearchTime
+  label: 载波搜索等待
+  type: number
+  default: 18
+  unit: s
+  advanced: true
+- name: MarkerSettlingTime
+  label: 标记稳定等待
+  type: number
+  default: 0.05
+  unit: s
+  advanced: true
+- name: idealValue
+  label: 合格目标
+  type: data
+  default:
+  - -60
+  - -70
+  - -80
+  - -90
+  unit: dBc/Hz
+- name: LimitMode
+  label: 判定方向
+  type: text
+  default: maximum
+  unit: ''
+  choices:
+  - label: 大于目标
+    value: minimum
+  - label: 小于目标
+    value: maximum
+  - label: 目标之间
+    value: inside
+  - label: 目标之外
+    value: outside

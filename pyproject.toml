@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+license = {file = "LICENSE"}
+name = "autotesting"
+version = "0.3.10"
+description = "射频设备自动化测试桌面应用"
+requires-python = ">=3.9"
+dependencies = [
+    "PySide6>=6.5,<7",
+    "PyVISA>=1.14,<1.15",
+    "PyYAML>=6,<7",
+]
+
+[project.scripts]
+autotesting = "autotesting.bootstrap:main"
+
+[tool.setuptools.packages.find]
+include = ["autotesting*", "drivers*"]
+
+[tool.setuptools.package-data]
+"autotesting.application" = ["templates/*.yaml"]

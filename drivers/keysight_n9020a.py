@@ -1,0 +1,183 @@
+"""Agilent/Keysight N9020A MXA 信号分析仪驱动。"""
+
+from typing import List, Optional
+
+from drivers.pyvisa_connector import VisaResource
+from drivers.scpi_instrument import (
+    InstrumentDriverError,
+    InstrumentIdentity,
+    ScpiInstrument,
+    SpectrumMarker,
+    format_number,
+    require_range,
+)
+
+
+class KeysightN9020A(ScpiInstrument):
+    MODEL = "N9020A"
+
+    def __init__(
+        self,
+        resource: VisaResource,
+        identity: Optional[InstrumentIdentity] = None,
+    ) -> None:
+        super().__init__(resource, identity)
+
+    def select_spectrum_analyzer(self) -> None:
+        self.write("INST:SEL SA")
+
+    def select_phase_noise(self) -> None:
+        """切换到 N9068A/PNOISE 相位噪声应用。"""
+        self.write("INST:SEL PNOISE")
+
+    def preset(self) -> None:
+        self.write("SYST:PRES")
+
+    def configure_phase_noise_log_plot(self) -> None:
+        self.write("CONF:LPL")
+
+    def set_phase_noise_decade_table(self, enabled: bool) -> None:
+        self.write(f"CALC:LPLOT:DECADE:TABLE {'ON' if enabled else 'OFF'}")
+
+    def set_phase_noise_averaging(self, enabled: bool) -> None:
+        self.write(f"SENS:LPLOT:AVER {'ON' if enabled else 'OFF'}")
+
+    def search_phase_noise_carrier(self) -> None:
+        self.write("FREQ:CARR:SEAR")
+
+    def phase_noise_marker_at(self, offset_hz: float, marker: int = 1) -> float:
+        """读取 Log Plot 指定频偏处的相噪值，单位为 dBc/Hz。"""
+        self.position_phase_noise_marker(offset_hz, marker)
+        return self.read_phase_noise_marker(marker)
+
+    def position_phase_noise_marker(self, offset_hz: float, marker: int = 1) -> None:
+        """把 Log Plot Marker 移到指定频偏，不立即查询。"""
+        marker_number = self._validate_marker(marker)
+        offset = require_range("N9020A 相噪 Marker 偏移(Hz)", offset_hz, 1.0, 1_000_000_000.0)
+        with self._io_lock:
+            self.write(f"CALC:LPL:MARK{marker_number}:MODE POSITION")
+            self.write(f"CALC:LPL:MARK{marker_number}:X {format_number(offset)} HZ")
+
+    def read_phase_noise_marker(self, marker: int = 1) -> float:
+        marker_number = self._validate_marker(marker)
+        return self.query_float(f"CALC:LPL:MARK{marker_number}:Y?")
+
+    def set_center_frequency_hz(self, frequency_hz: float) -> None:
+        frequency = require_range("N9020A 中心频率(Hz)", frequency_hz, 10.0, 50000000000.0)
+        self.write(f"SENS:FREQ:CENT {format_number(frequency)} HZ")
+
+    def get_center_frequency_hz(self) -> float:
+        return self.query_float("SENS:FREQ:CENT?")
+
+    def set_span_hz(self, span_hz: float) -> None:
+        span = require_range("N9020A Span(Hz)", span_hz, 0.0, 50000000000.0)
+        self.write(f"SENS:FREQ:SPAN {format_number(span)} HZ")
+
+    def get_span_hz(self) -> float:
+        return self.query_float("SENS:FREQ:SPAN?")
+
+    def set_reference_level_dbm(self, reference_level_dbm: float) -> None:
+        level = require_range("N9020A 参考电平(dBm)", reference_level_dbm, -170.0, 50.0)
+        self.write(f"DISP:WIND:TRAC:Y:RLEV {format_number(level)} DBM")
+
+    def get_reference_level_dbm(self) -> float:
+        return self.query_float("DISP:WIND:TRAC:Y:RLEV?")
+
+    def set_amplitude_offset_db(self, offset_db: float) -> None:
+        """设置参考电平偏置，使显示值和 Marker 值包含外部衰减补偿。"""
+        offset = require_range("N9020A 衰减补偿(dB)", offset_db, -200.0, 200.0)
+        self.write(f"DISP:WIND:TRAC:Y:RLEV:OFFS {format_number(offset)} DB")
+
+    def get_amplitude_offset_db(self) -> float:
+        return self.query_float("DISP:WIND:TRAC:Y:RLEV:OFFS?")
+
+    def set_resolution_bandwidth_hz(self, bandwidth_hz: float, auto: bool = False) -> None:
+        if auto:
+            self.write("SENS:BAND:RES:AUTO ON")
+            return
+        bandwidth = require_range("N9020A RBW(Hz)", bandwidth_hz, 1.0, 8000000.0)
+        self.write("SENS:BAND:RES:AUTO OFF")
+        self.write(f"SENS:BAND:RES {format_number(bandwidth)} HZ")
+
+    def set_video_bandwidth_hz(self, bandwidth_hz: float, auto: bool = False) -> None:
+        if auto:
+            self.write("SENS:BAND:VID:AUTO ON")
+            return
+        bandwidth = require_range("N9020A VBW(Hz)", bandwidth_hz, 1.0, 50000000.0)
+        self.write("SENS:BAND:VID:AUTO OFF")
+        self.write(f"SENS:BAND:VID {format_number(bandwidth)} HZ")
+
+    def set_continuous_sweep(self, enabled: bool) -> None:
+        self.write(f"INIT:CONT {'ON' if enabled else 'OFF'}")
+
+    def single_sweep(self) -> None:
+        """执行一次扫频并等待仪器完成。"""
+        with self._io_lock:
+            self.set_continuous_sweep(False)
+            response = self.query("INIT:IMM;*OPC?")
+            if response not in {"1", "+1"}:
+                raise InstrumentDriverError(f"N9020A 单次扫频未完成: {response}")
+
+    def peak_marker(self, marker: int = 1) -> SpectrumMarker:
+        marker_number = self._validate_marker(marker)
+        with self._io_lock:
+            self.write(f"CALC:MARK{marker_number}:STAT ON")
+            self.write(f"CALC:MARK{marker_number}:MAX")
+            frequency = self.query_float(f"CALC:MARK{marker_number}:X?")
+            amplitude = self.query_float(f"CALC:MARK{marker_number}:Y?")
+        return SpectrumMarker(frequency, amplitude)
+
+    def reset_marker_mode(self, marker: int = 1) -> None:
+        """退出 Delta 等 Marker 模式，恢复普通峰值搜索。"""
+        marker_number = self._validate_marker(marker)
+        self.write(f"CALC:MARK{marker_number}:MODE OFF")
+
+    def marker_at(self, frequency_hz: float, marker: int = 1) -> SpectrumMarker:
+        marker_number = self._validate_marker(marker)
+        frequency = require_range("N9020A Marker 频率(Hz)", frequency_hz, 10.0, 50000000000.0)
+        with self._io_lock:
+            self.write(f"CALC:MARK{marker_number}:STAT ON")
+            self.write(f"CALC:MARK{marker_number}:X {format_number(frequency)} HZ")
+            amplitude = self.query_float(f"CALC:MARK{marker_number}:Y?")
+        return SpectrumMarker(frequency, amplitude)
+
+    def noise_marker_at(self, frequency_hz: float, marker: int = 1) -> SpectrumMarker:
+        """读取归一化到 1 Hz 带宽的噪声密度，返回值单位为 dBm/Hz。
+
+        返回类型沿用 ``SpectrumMarker``；其中 ``amplitude_dbm`` 字段在本方法中
+        表示 dBm/Hz。该命令属于 N9020A 标准频谱分析模式，不依赖 N9068A 相噪应用。
+        """
+        marker_number = self._validate_marker(marker)
+        frequency = require_range("N9020A Noise Marker 频率(Hz)", frequency_hz, 10.0, 50000000000.0)
+        with self._io_lock:
+            self.write(f"CALC:MARK{marker_number}:STAT ON")
+            self.write(f"CALC:MARK{marker_number}:X {format_number(frequency)} HZ")
+            self.write(f"CALC:MARK{marker_number}:FUNC NOIS")
+            amplitude = self.query_float(f"CALC:MARK{marker_number}:Y?")
+        return SpectrumMarker(frequency, amplitude)
+
+    def delta_marker_at_offset(self, offset_hz: float, marker: int = 1) -> float:
+        """以当前 Marker 为参考，在相对频偏处读取 Delta Marker 电平。"""
+        marker_number = self._validate_marker(marker)
+        offset = require_range(
+            "N9020A Delta Marker 偏移(Hz)",
+            offset_hz,
+            -50_000_000_000.0,
+            50_000_000_000.0,
+        )
+        with self._io_lock:
+            self.write(f"CALC:MARK{marker_number}:MODE DELT")
+            self.write(f"CALC:MARK{marker_number}:X {format_number(offset)} HZ")
+            return self.query_float(f"CALC:MARK{marker_number}:Y?")
+
+    def trace_data_dbm(self, trace: int = 1) -> List[float]:
+        if not 1 <= int(trace) <= 6:
+            raise InstrumentDriverError(f"N9020A Trace 编号必须在 1～6 之间: {trace}")
+        return self.query_values(f"TRAC:DATA? TRACE{int(trace)}")
+
+    @staticmethod
+    def _validate_marker(marker: int) -> int:
+        marker_number = int(marker)
+        if not 1 <= marker_number <= 12:
+            raise InstrumentDriverError(f"N9020A Marker 编号必须在 1～12 之间: {marker}")
+        return marker_number

@@ -1,0 +1,179 @@
+"""按会话跟踪已成功应用的仪器配置；计算步骤不会使状态失效。"""
+
+from threading import RLock
+
+
+class InstrumentStateManager:
+    def __init__(self, provider, wait=None):
+        self.provider = provider
+        self.wait = wait
+        self._proxies = {}
+        self.events = []
+        self.touched = set()
+        self._force_pending = False
+        self._forced_this_item = set()
+        self._lock = RLock()
+
+    def begin_item(self, policy="auto"):
+        self.events = []
+        self.touched = set()
+        self._force_pending = policy == "always"
+        self._forced_this_item = set()
+
+    def invalidate(self, instrument_ids=None, reason="状态不确定"):
+        with self._lock:
+            for key in (list(self._proxies) if instrument_ids is None else instrument_ids):
+                if key in self._proxies:
+                    self._proxies[key].invalidate(reason)
+
+    def _get(self, key):
+        with self._lock:
+            self.touched.add(key)
+            try:
+                raw = getattr(self.provider, key)()
+            except Exception:
+                self.invalidate([key], "连接不可用")
+                raise
+            previous = self._proxies.get(key)
+            if previous is None or previous.raw is not raw:
+                previous = _TrackedInstrument(self, key, raw)
+                self._proxies[key] = previous
+            if self._force_pending and key not in self._forced_this_item:
+                previous.invalidate("强制初始化")
+                self._forced_this_item.add(key)
+            return previous
+
+    def signal_source(self):
+        return self._get("signal_source")
+
+    def spectrum_analyzer(self):
+        return self._get("spectrum_analyzer")
+
+    def power_supply(self):
+        return self._get("power_supply")
+
+
+class _TrackedInstrument:
+    # 只缓存明确为幂等配置的操作。采集、触发和查询始终实际执行。
+    SETTERS = {"set_frequency_hz", "set_power_dbm", "set_output", "set_modulation_output",
+               "set_center_frequency_hz", "set_span_hz", "set_reference_level_dbm",
+               "set_amplitude_offset_db", "set_resolution_bandwidth_hz", "set_video_bandwidth_hz",
+               "set_continuous_sweep", "set_phase_noise_decade_table", "set_phase_noise_averaging",
+               "set_voltage"}
+
+    def __init__(self, manager, key, raw):
+        self.manager, self.key, self.raw = manager, key, raw
+        self._lock = RLock()
+        self.cache = {}
+        self.ready = key == "power_supply"
+        self.reason = "首次使用或重新连接"
+
+    def invalidate(self, reason):
+        with self._lock:
+            self.cache.clear()
+            self.ready = self.key == "power_supply"
+            self.reason = reason
+
+    def _event(self, operation, reused=False):
+        self.manager.events.append({"instrument": self.key, "operation": operation,
+                                    "reused": reused, "reason": self.reason})
+
+    def preset(self):
+        with self._lock:
+            if self.ready:
+                self._event("preset", True)
+                return False
+            try:
+                self.raw.preset()
+            except Exception:
+                self.invalidate("复位失败")
+                raise
+            self.cache.clear()
+            self.ready = True
+            self._event("preset")
+            self.reason = "已知配置"
+            return True
+
+    def _initialize(self):
+        if not self.ready:
+            if self.preset() and self.manager.wait is not None:
+                self.manager.wait(.8)
+
+    def __getattr__(self, name):
+        member = getattr(self.raw, name)
+        if not callable(member):
+            return member
+
+        def invoke(*args, **kwargs):
+            with self._lock:
+                try:
+                    if name in {"write", "query", "read"}:
+                        # 原始指令可能改变模式或测量状态；指令序列执行期间不插入复位。
+                        self.invalidate("原始 SCPI 指令")
+                        return member(*args, **kwargs)
+                    closing_output = name in {"set_output", "set_modulation_output"} and args and args[-1] is False
+                    if not closing_output:
+                        self._initialize()
+                    channel = args[0] if self.key == "power_supply" and name in self.SETTERS else None
+                    cache_key = (name, channel)
+                    signature = (args, tuple(sorted(kwargs.items())))
+                    if name in self.SETTERS:
+                        if self.cache.get(cache_key) == signature:
+                            self._event(name, True)
+                            return False
+                        result = member(*args, **kwargs)
+                        self.cache[cache_key] = signature
+                        self._event(name)
+                        return result
+                    if name in {"select_spectrum_analyzer", "select_phase_noise"}:
+                        if self.cache.get("mode") == name:
+                            self._event(name, True)
+                            return False
+                        member(*args, **kwargs)
+                        self.cache.clear()
+                        self.cache["mode"] = name
+                        self._event(name)
+                        return True
+                    if name == "configure_cw":
+                        frequency, power = args
+                        if ("set_frequency_hz", None) in self.cache and ("set_power_dbm", None) in self.cache:
+                            self.set_output(False)
+                            frequency_changed = self.set_frequency_hz(frequency) is not False
+                            power_changed = self.set_power_dbm(power) is not False
+                            return frequency_changed or power_changed
+                        result = member(*args, **kwargs)
+                        for setter, value in (("set_frequency_hz", frequency), ("set_power_dbm", power), ("set_output", False)):
+                            self.cache[(setter, None)] = ((value,), ())
+                        return result
+                    if name == "configure_multitone_arb":
+                        if self.cache.get(name) == signature:
+                            changed = self.set_modulation_output(True)
+                            return changed is not False
+                        member(*args, **kwargs)
+                        self.cache[name] = signature
+                        self.cache[("set_modulation_output", None)] = ((True,), ())
+                        return True
+                    if name == "configure_phase_noise_log_plot":
+                        if self.cache.get(name) == signature:
+                            return False
+                        member(*args, **kwargs)
+                        mode = self.cache.get("mode")
+                        self.cache.clear()
+                        self.cache.update({"mode": mode, name: signature})
+                        return True
+                    if name == "peak_marker":
+                        marker = args[0] if args else kwargs.get("marker", 1)
+                        if self.cache.get(("marker", marker)) != "normal":
+                            self.raw.reset_marker_mode(marker)
+                            self.cache[("marker", marker)] = "normal"
+                    result = member(*args, **kwargs)
+                    if name in {"delta_marker_at_offset", "noise_marker_at", "reset_marker_mode"}:
+                        marker = kwargs.get("marker", args[1] if len(args) > 1 else args[0] if name == "reset_marker_mode" and args else 1)
+                        self.cache[("marker", marker)] = "normal" if name == "reset_marker_mode" else name
+                    if name == "single_sweep":
+                        self.cache.pop(("set_continuous_sweep", None), None)
+                    return result
+                except Exception:
+                    self.invalidate("仪器操作失败")
+                    raise
+        return invoke

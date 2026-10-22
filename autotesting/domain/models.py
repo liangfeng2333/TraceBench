@@ -1,0 +1,226 @@
+"""项目配置和测试项的领域模型。"""
+
+from copy import deepcopy
+from dataclasses import dataclass, field
+import math
+import re
+from typing import Any, Dict, List, Mapping, Optional, Tuple
+
+
+class ConfigurationError(ValueError):
+    """配置格式不正确或业务操作不合法。"""
+
+
+SERIAL_COMMAND_KEYS = ("BeforeTestCommands", "AfterTestCommands")
+
+
+def parse_serial_commands(value: Any) -> Tuple[bytes, ...]:
+    """每行或每个列表成员为一条十六进制指令，也支持分号分隔。"""
+    if value is None:
+        return ()
+    lines = [value] if isinstance(value, str) else value
+    if not isinstance(lines, (list, tuple)) or any(not isinstance(line, str) for line in lines):
+        raise ConfigurationError("串口指令必须是十六进制文本或文本列表，例如 AA 03 01 EE")
+    commands = []
+    for line in lines:
+        for command in re.split(r"[\r\n;；]+", line):
+            command = command.strip()
+            if not command:
+                continue
+            try:
+                commands.append(bytes.fromhex(command))
+            except ValueError as exc:
+                raise ConfigurationError(f"串口指令不是完整的十六进制字节: {command}") from exc
+    return tuple(commands)
+
+
+@dataclass(frozen=True)
+class PowerControl:
+    """测试项前后的可选电源动作；电压单位为 V。"""
+
+    enabled: bool = False
+    channel: int = 1
+    voltage: float = 0.0
+
+    @classmethod
+    def from_mapping(cls, data: Mapping[str, Any]) -> "PowerControl":
+        if not isinstance(data, dict):
+            raise ConfigurationError("电源控制配置必须是对象")
+        enabled = data.get("Enabled", False)
+        channel = data.get("Channel", 1)
+        voltage = data.get("Voltage", 0.0)
+        if not isinstance(enabled, bool):
+            raise ConfigurationError("电源控制 Enabled 必须是布尔值")
+        if type(channel) is not int or channel not in (1, 2, 3):
+            raise ConfigurationError("电源通道必须是 1、2 或 3")
+        if (isinstance(voltage, bool) or not isinstance(voltage, (int, float))
+                or not math.isfinite(voltage) or voltage < 0):
+            raise ConfigurationError("电源电压必须是非负的有限数值（V）")
+        return cls(enabled, channel, float(voltage))
+
+    def to_mapping(self) -> Dict[str, Any]:
+        return {"Enabled": self.enabled, "Channel": self.channel, "Voltage": self.voltage}
+
+
+@dataclass(frozen=True)
+class ProjectInfo:
+    """被测项目的基本信息。"""
+
+    name: str
+    version: str = ""
+    description: str = ""
+    extra: Dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_mapping(cls, data: Mapping[str, Any]) -> "ProjectInfo":
+        name = str(data.get("name", "")).strip()
+        if not name:
+            raise ConfigurationError("project.name 不能为空")
+        extra = {key: deepcopy(value) for key, value in data.items() if key not in {"name", "version", "description"}}
+        return cls(
+            name=name,
+            version=str(data.get("version", "")),
+            description=str(data.get("description", "")),
+            extra=extra,
+        )
+
+    def to_mapping(self) -> Dict[str, Any]:
+        result = deepcopy(self.extra)
+        result.update({"name": self.name, "version": self.version, "description": self.description})
+        return result
+
+
+@dataclass(frozen=True)
+class TestItem:
+    """单个测试项；parameters 保留不同测试类型各自的扩展参数。"""
+
+    item_id: str
+    parameters: Dict[str, Any]
+
+    def __post_init__(self) -> None:
+        if not self.item_id.strip():
+            raise ConfigurationError("测试项 ID 不能为空")
+        if not isinstance(self.parameters, dict):
+            raise ConfigurationError(f"测试项 {self.item_id} 的参数必须是对象")
+        for key in ("DefaultSelected", "PauseOnFailure"):
+            if key in self.parameters and not isinstance(self.parameters[key], bool):
+                raise ConfigurationError(f"测试项 {self.item_id} 的 {key} 必须是布尔值")
+        for key in ("PowerOn", "PowerOff"):
+            if key in self.parameters:
+                try:
+                    PowerControl.from_mapping(self.parameters[key])
+                except ConfigurationError as exc:
+                    raise ConfigurationError(f"测试项 {self.item_id} 的 {key}: {exc}") from exc
+        for key in SERIAL_COMMAND_KEYS:
+            if key in self.parameters:
+                try:
+                    parse_serial_commands(self.parameters[key])
+                except ConfigurationError as exc:
+                    raise ConfigurationError(f"测试项 {self.item_id} 的 {key}: {exc}") from exc
+
+    @property
+    def name(self) -> str:
+        return str(self.parameters.get("name", self.item_id))
+
+    @property
+    def step(self) -> str:
+        return str(self.parameters.get("steps", ""))
+
+    @property
+    def default_selected(self) -> bool:
+        return self.parameters.get("DefaultSelected", True)
+
+    @property
+    def pause_on_failure(self) -> bool:
+        return self.parameters.get("PauseOnFailure", True)
+
+    @property
+    def power_on(self) -> PowerControl:
+        return PowerControl.from_mapping(self.parameters.get("PowerOn", {}))
+
+    @property
+    def power_off(self) -> PowerControl:
+        return PowerControl.from_mapping(self.parameters.get("PowerOff", {}))
+
+    @classmethod
+    def from_entry(cls, entry: Mapping[str, Any]) -> "TestItem":
+        if len(entry) != 1:
+            raise ConfigurationError("testProgress 中每一项必须且只能包含一个测试项 ID")
+        item_id, parameters = next(iter(entry.items()))
+        if not isinstance(parameters, dict):
+            raise ConfigurationError(f"测试项 {item_id} 的参数必须是对象；请检查 YAML 缩进")
+        return cls(str(item_id), deepcopy(parameters))
+
+    def to_entry(self) -> Dict[str, Any]:
+        return {self.item_id: deepcopy(self.parameters)}
+
+
+@dataclass
+class ProjectConfig:
+    """完整项目配置，并提供与存储格式无关的测试项 CRUD。"""
+
+    project: ProjectInfo
+    test_items: List[TestItem] = field(default_factory=list)
+    extra: Dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        ids = [item.item_id for item in self.test_items]
+        duplicate_ids = sorted({item_id for item_id in ids if ids.count(item_id) > 1})
+        if duplicate_ids:
+            raise ConfigurationError(f"测试项 ID 不能重复: {', '.join(duplicate_ids)}")
+
+    @classmethod
+    def from_mapping(cls, data: Mapping[str, Any]) -> "ProjectConfig":
+        project_data = data.get("project")
+        if not isinstance(project_data, dict):
+            raise ConfigurationError("缺少 project 配置对象")
+
+        progress_data = data.get("testProgress", [])
+        if not isinstance(progress_data, list):
+            raise ConfigurationError("testProgress 必须是列表")
+
+        extra = {key: deepcopy(value) for key, value in data.items() if key not in {"project", "testProgress"}}
+        return cls(
+            project=ProjectInfo.from_mapping(project_data),
+            test_items=[TestItem.from_entry(entry) for entry in progress_data],
+            extra=extra,
+        )
+
+    def to_mapping(self) -> Dict[str, Any]:
+        result = deepcopy(self.extra)
+        result["project"] = self.project.to_mapping()
+        result["testProgress"] = [item.to_entry() for item in self.test_items]
+        return result
+
+    def get_test_item(self, item_id: str) -> TestItem:
+        for item in self.test_items:
+            if item.item_id == item_id:
+                return TestItem(item.item_id, deepcopy(item.parameters))
+        raise ConfigurationError(f"测试项不存在: {item_id}")
+
+    def add_test_item(self, item: TestItem, position: Optional[int] = None) -> None:
+        if any(existing.item_id == item.item_id for existing in self.test_items):
+            raise ConfigurationError(f"测试项已存在: {item.item_id}")
+        copied = TestItem(item.item_id, deepcopy(item.parameters))
+        if position is None:
+            self.test_items.append(copied)
+            return
+        if position < 0 or position > len(self.test_items):
+            raise ConfigurationError(f"测试项位置超出范围: {position}")
+        self.test_items.insert(position, copied)
+
+    def update_test_item(self, item_id: str, replacement: TestItem) -> None:
+        if replacement.item_id != item_id and any(item.item_id == replacement.item_id for item in self.test_items):
+            raise ConfigurationError(f"测试项已存在: {replacement.item_id}")
+        for index, item in enumerate(self.test_items):
+            if item.item_id == item_id:
+                self.test_items[index] = TestItem(replacement.item_id, deepcopy(replacement.parameters))
+                return
+        raise ConfigurationError(f"测试项不存在: {item_id}")
+
+    def delete_test_item(self, item_id: str) -> TestItem:
+        for index, item in enumerate(self.test_items):
+            if item.item_id == item_id:
+                removed = self.test_items.pop(index)
+                return TestItem(removed.item_id, deepcopy(removed.parameters))
+        raise ConfigurationError(f"测试项不存在: {item_id}")

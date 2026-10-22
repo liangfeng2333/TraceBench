@@ -1,0 +1,1532 @@
+project:
+  name: 方法库调用示例
+  version: '1.0'
+  description: 使用前连接仪器，并按被测设备填写参数。
+testProgress:
+- Gain1:
+    name: 增益点一
+    steps: testWorkflowSteps
+    WorkflowMethod:
+      id: builtin.testGainSteps
+      name: 增益测量
+      version: 2
+      sha256: e54b2f787c39c08d385d30ceb2a7cebe45a63a75d53c9d2ff9ea6f67ae415e5f
+    Workflow: &id001
+      name: 增益测量
+      variables:
+        gains: []
+        markerFrequency: 0
+        rawOutput: 0
+      steps:
+      - action: validate_parameters
+        method: testGainSteps
+        parameters:
+          SSFreq: ${SSFreq}
+          SAMidFreq: ${SAMidFreq}
+          SASpan: ${SASpan}
+          SARLEV: ${SARLEV}
+          SARBWHz: ${SARBWHz}
+          SARBWAuto: ${SARBWAuto}
+          SAVBWHz: ${SAVBWHz}
+          SAVBWAuto: ${SAVBWAuto}
+          SSPow: ${SSPow}
+          SSPathLoss: ${SSPathLoss}
+          PresetTime: ${PresetTime}
+          SettlingTime: ${SettlingTime}
+          GainPoints: ${GainPoints}
+          idealValue: ${idealValue}
+          LimitMode: ${LimitMode}
+      - action: guard
+        body:
+        - action: instrument_call
+          operation: source_preset
+          parameters: {}
+          target: sourceChanged
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_preset
+          parameters: {}
+          target: analyzerChanged
+          frequency_target: markerFrequency
+        - action: if
+          condition: sourceChanged + analyzerChanged > 0
+          then:
+          - action: wait
+            seconds: PresetTime
+          else: []
+        - action: repeat
+          count: max(1, len(GainPoints))
+          variable: pointIndex
+          body:
+          - action: read_parameter
+            source: GainPoints
+            index: pointIndex
+            key: SSFreq
+            default: SSFreq
+            target: pointSSFreq
+          - action: read_parameter
+            source: GainPoints
+            index: pointIndex
+            key: SSPow
+            default: SSPow
+            target: pointSSPow
+          - action: read_parameter
+            source: GainPoints
+            index: pointIndex
+            key: SSPathLoss
+            default: SSPathLoss
+            target: pointSSPathLoss
+          - action: read_parameter
+            source: GainPoints
+            index: pointIndex
+            key: SAMidFreq
+            default: SAMidFreq
+            target: pointSAMidFreq
+          - action: read_parameter
+            source: GainPoints
+            index: pointIndex
+            key: SASpan
+            default: SASpan
+            target: pointSASpan
+          - action: read_parameter
+            source: GainPoints
+            index: pointIndex
+            key: SARLEV
+            default: SARLEV
+            target: pointSARLEV
+          - action: read_parameter
+            source: GainPoints
+            index: pointIndex
+            key: SARBWHz
+            default: SARBWHz
+            target: pointSARBWHz
+          - action: read_parameter
+            source: GainPoints
+            index: pointIndex
+            key: SARBWAuto
+            default: SARBWAuto
+            target: pointSARBWAuto
+          - action: read_parameter
+            source: GainPoints
+            index: pointIndex
+            key: SAVBWHz
+            default: SAVBWHz
+            target: pointSAVBWHz
+          - action: read_parameter
+            source: GainPoints
+            index: pointIndex
+            key: SAVBWAuto
+            default: SAVBWAuto
+            target: pointSAVBWAuto
+          - action: if
+            condition: pointIndex == 0
+            then:
+            - action: instrument_call
+              operation: source_cw
+              parameters:
+                frequency_hz: ${pointSSFreq * 1000000}
+                power_dbm: ${pointSSPow}
+              target: changed
+              frequency_target: markerFrequency
+            - action: instrument_call
+              operation: source_modulation
+              parameters:
+                enabled: false
+              target: changed
+              frequency_target: markerFrequency
+            else:
+            - action: instrument_call
+              operation: source_frequency
+              parameters:
+                frequency_hz: ${pointSSFreq * 1000000}
+              target: changed
+              frequency_target: markerFrequency
+            - action: instrument_call
+              operation: source_power
+              parameters:
+                power_dbm: ${pointSSPow}
+              target: changed
+              frequency_target: markerFrequency
+          - action: instrument_call
+            operation: analyzer_spectrum
+            parameters: {}
+            target: changed
+            frequency_target: markerFrequency
+          - action: instrument_call
+            operation: analyzer_offset
+            parameters:
+              offset_db: ${analyzerOffset}
+            target: changed
+            frequency_target: markerFrequency
+          - action: instrument_call
+            operation: analyzer_frequency
+            parameters:
+              frequency_hz: ${pointSAMidFreq * 1000000}
+            target: changed
+            frequency_target: markerFrequency
+          - action: instrument_call
+            operation: analyzer_span
+            parameters:
+              span_hz: ${pointSASpan * 1000000}
+            target: changed
+            frequency_target: markerFrequency
+          - action: instrument_call
+            operation: analyzer_reference
+            parameters:
+              reference_level_dbm: ${pointSARLEV}
+            target: changed
+            frequency_target: markerFrequency
+          - action: instrument_call
+            operation: analyzer_continuous
+            parameters:
+              enabled: true
+            target: changed
+            frequency_target: markerFrequency
+          - action: if
+            condition: pointSARBWAuto
+            then:
+            - action: instrument_call
+              operation: analyzer_rbw
+              parameters:
+                bandwidth_hz: 1
+                auto: true
+              target: changed
+              frequency_target: markerFrequency
+            else:
+            - action: instrument_call
+              operation: analyzer_rbw
+              parameters:
+                bandwidth_hz: ${pointSARBWHz}
+                auto: false
+              target: changed
+              frequency_target: markerFrequency
+          - action: if
+            condition: pointSAVBWAuto
+            then:
+            - action: instrument_call
+              operation: analyzer_vbw
+              parameters:
+                bandwidth_hz: 1
+                auto: true
+              target: changed
+              frequency_target: markerFrequency
+            else:
+            - action: instrument_call
+              operation: analyzer_vbw
+              parameters:
+                bandwidth_hz: ${pointSAVBWHz}
+                auto: false
+              target: changed
+              frequency_target: markerFrequency
+          - action: instrument_call
+            operation: source_output
+            parameters:
+              enabled: true
+            target: changed
+            frequency_target: markerFrequency
+          - action: wait
+            seconds: SettlingTime + measurementDelay
+          - action: instrument_call
+            operation: analyzer_peak
+            parameters: {}
+            target: rawOutput
+            frequency_target: markerFrequency
+          - action: set
+            target: gain
+            expression: round(round(rawOutput, 3) - (pointSSPow - pointSSPathLoss),
+              3)
+          - action: sample
+            expression: gain
+            unit: dB
+            label: ''
+            metadata:
+              input_frequency_hz: ${pointSSFreq * 1000000}
+              output_frequency_hz: ${markerFrequency}
+              input_power_dbm: ${pointSSPow - pointSSPathLoss}
+              output_power_dbm: ${rawOutput}
+            judge: true
+            parameters:
+              idealValue: ${idealValue}
+              LimitMode: ${LimitMode}
+            index: pointIndex
+            labels: GainPoints
+            target: margin
+          - action: append
+            target: gains
+            expression: gain
+          - action: instrument_call
+            operation: source_output
+            parameters:
+              enabled: false
+            target: changed
+            frequency_target: markerFrequency
+        cleanup:
+        - action: instrument_call
+          operation: source_modulation
+          parameters:
+            enabled: false
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: source_output
+          parameters:
+            enabled: false
+          target: changed
+          frequency_target: markerFrequency
+      - action: result
+        expression: first(gains)
+        unit: dB
+        judgment: all
+        parameters:
+          idealValue: ${idealValue}
+          LimitMode: ${LimitMode}
+        metadata: {}
+        columns: {}
+      max_steps: 100000
+      timeout_seconds: 600
+      initialization: auto
+      inputs:
+      - name: SSFreq
+        label: 信号源频率
+        type: number
+        default: 1400
+        unit: MHz
+      - name: SAMidFreq
+        label: 频谱仪中心频率
+        type: number
+        default: 29000
+        unit: MHz
+      - name: SASpan
+        label: 频宽
+        type: number
+        default: 5
+        unit: MHz
+      - name: SARLEV
+        label: 参考电平
+        type: number
+        default: 20
+        unit: dBm
+      - name: SARBWHz
+        label: 分辨率带宽
+        type: number
+        default: 1
+        unit: Hz
+        advanced: true
+      - name: SARBWAuto
+        label: 自动分辨率带宽
+        type: boolean
+        default: true
+        unit: ''
+        advanced: true
+      - name: SAVBWHz
+        label: 视频带宽
+        type: number
+        default: 1
+        unit: Hz
+        advanced: true
+      - name: SAVBWAuto
+        label: 自动视频带宽
+        type: boolean
+        default: true
+        unit: ''
+        advanced: true
+      - name: SSPow
+        label: 信号源功率
+        type: number
+        default: -40
+        unit: dBm
+      - name: SSPathLoss
+        label: 输入路径损耗
+        type: number
+        default: 0
+        unit: dB
+        advanced: true
+      - name: PresetTime
+        label: 复位等待
+        type: number
+        default: 0.8
+        unit: s
+        advanced: true
+      - name: SettlingTime
+        label: 稳定等待
+        type: number
+        default: 0.6
+        unit: s
+        advanced: true
+      - name: GainPoints
+        label: 多点增益配置（空列表使用单点）
+        type: data
+        default: []
+        unit: ''
+        advanced: true
+      - name: idealValue
+        label: 合格目标
+        type: data
+        default: 25
+        unit: dB
+      - name: LimitMode
+        label: 判定方向
+        type: text
+        default: minimum
+        unit: ''
+        choices:
+        - label: 大于目标
+          value: minimum
+        - label: 小于目标
+          value: maximum
+        - label: 目标之间
+          value: inside
+        - label: 目标之外
+          value: outside
+    WorkflowInputs:
+      SSFreq: 1400
+- Gain2:
+    name: 增益点二
+    steps: testWorkflowSteps
+    WorkflowMethod:
+      id: builtin.testGainSteps
+      name: 增益测量
+      version: 2
+      sha256: e54b2f787c39c08d385d30ceb2a7cebe45a63a75d53c9d2ff9ea6f67ae415e5f
+    Workflow: *id001
+    WorkflowInputs:
+      SSFreq: 1500
+- Flatness:
+    name: 增益平坦度
+    steps: testWorkflowSteps
+    WorkflowMethod:
+      id: builtin.testDeltSteps
+      name: 增益平坦度
+      version: 2
+      sha256: 3372f17aaca4c2a364923a8e2165b7a2184555742eac3e474b13c0828d7c48d1
+    Workflow:
+      name: 增益平坦度
+      variables: {}
+      steps:
+      - action: validate_parameters
+        method: testDeltSteps
+        parameters:
+          CalcItem: ${CalcItem}
+          idealValue: ${idealValue}
+          LimitMode: ${LimitMode}
+      - action: collect
+        kind: measurements
+        parameters:
+          CalcItem: ${CalcItem}
+        unit: dB
+        target: gains
+      - action: if
+        condition: len(gains) < 2
+        then:
+        - action: require
+          condition: 'False'
+          message: 增益平坦度至少需要两个测量点
+        else: []
+      - action: result
+        expression: round(max(gains) - min(gains), 3)
+        unit: dB
+        judgment: numeric
+        parameters:
+          idealValue: ${idealValue}
+          LimitMode: ${LimitMode}
+        metadata:
+          minimum_gain_db: ${min(gains)}
+          maximum_gain_db: ${max(gains)}
+        columns: {}
+      max_steps: 10000
+      timeout_seconds: 600
+      initialization: auto
+      inputs:
+      - name: CalcItem
+        label: 依赖测试项 ID
+        type: references
+        default:
+        - Gain1
+        - Gain2
+        unit: ''
+      - name: idealValue
+        label: 合格目标
+        type: data
+        default: 3
+        unit: dB
+      - name: LimitMode
+        label: 判定方向
+        type: text
+        default: maximum
+        unit: ''
+        choices:
+        - label: 大于目标
+          value: minimum
+        - label: 小于目标
+          value: maximum
+        - label: 目标之间
+          value: inside
+        - label: 目标之外
+          value: outside
+    WorkflowInputs:
+      CalcItem:
+      - Gain1
+      - Gain2
+- Power:
+    name: 双通道平均功耗
+    steps: testWorkflowSteps
+    WorkflowMethod:
+      id: builtin.testPowerConsumptionSteps
+      name: 功耗统计
+      version: 2
+      sha256: 7c5caecb8fddb54973dc8851532b4a0c7cae8b3eec665b6802d76a1e22b72e98
+    Workflow:
+      name: 功耗统计
+      variables:
+        channelValues: []
+        channelValue: 0
+        total: 0
+      steps:
+      - action: validate_parameters
+        method: testPowerConsumptionSteps
+        parameters:
+          CalcItem: ${CalcItem}
+          PowerStatistic: ${PowerStatistic}
+          PowerChannels: ${PowerChannels}
+          idealValue: ${idealValue}
+          LimitMode: ${LimitMode}
+      - action: collect
+        kind: power
+        parameters:
+          CalcItem: ${CalcItem}
+          PowerChannels: ${PowerChannels}
+        unit: ''
+        target: totals
+      - action: statistic_input
+        target: total
+        source: totals
+        parameter: PowerStatistic
+      - action: for_each
+        variable: channel
+        values: unique(PowerChannels)
+        body:
+        - action: channel_samples
+          channel: channel
+          target: channelValues
+        - action: statistic_input
+          target: channelValue
+          source: channelValues
+          parameter: PowerStatistic
+        - action: sample
+          expression: channelValue
+          unit: W
+          label: CH{channel:g} 功耗{PowerStatistic:label}
+          metadata:
+            channel: ${channel}
+            statistic: ${PowerStatistic}
+          judge: false
+          parameters: {}
+          index: '-1'
+          labels: ''
+          target: margin
+      - action: result
+        expression: total
+        unit: W
+        judgment: numeric
+        parameters:
+          idealValue: ${idealValue}
+          LimitMode: ${LimitMode}
+        metadata:
+          statistic: ${PowerStatistic}
+        columns: {}
+      max_steps: 10000
+      timeout_seconds: 600
+      initialization: auto
+      inputs:
+      - name: CalcItem
+        label: 依赖测试项 ID
+        type: references
+        default:
+        - Gain1
+        - Gain2
+        unit: ''
+      - name: PowerStatistic
+        label: 功耗统计方式
+        type: text
+        default: average
+        unit: ''
+        choices:
+        - label: 最大值
+          value: maximum
+        - label: 最小值
+          value: minimum
+        - label: 平均值
+          value: average
+        - label: 极差
+          value: range
+      - name: PowerChannels
+        label: 功耗统计通道
+        type: list
+        default:
+        - 1
+        unit: ''
+        control: channels
+      - name: idealValue
+        label: 合格目标
+        type: data
+        default: 10
+        unit: W
+      - name: LimitMode
+        label: 判定方向
+        type: text
+        default: maximum
+        unit: ''
+        choices:
+        - label: 大于目标
+          value: minimum
+        - label: 小于目标
+          value: maximum
+        - label: 目标之间
+          value: inside
+        - label: 目标之外
+          value: outside
+    WorkflowInputs:
+      CalcItem:
+      - Gain1
+      - Gain2
+      PowerChannels:
+      - 1
+      - 2
+- PhaseNoise:
+    name: 相噪
+    steps: testWorkflowSteps
+    WorkflowMethod:
+      id: builtin.testPNSteps
+      name: 相位噪声
+      version: 2
+      sha256: da9bbee6794847ad5e5fc3889aedbf85ff639fc10611920f335b704f9461ffe2
+    Workflow:
+      name: 相位噪声
+      variables:
+        margins: []
+        offsetIndex: 0
+      steps:
+      - action: validate_parameters
+        method: testPNSteps
+        parameters:
+          SSFreq: ${SSFreq}
+          SSPow: ${SSPow}
+          PNOffsetsHz: ${PNOffsetsHz}
+          SettlingTime: ${SettlingTime}
+          PhaseNoiseApplicationTime: ${PhaseNoiseApplicationTime}
+          PhaseNoiseConfigTime: ${PhaseNoiseConfigTime}
+          CarrierSearchTime: ${CarrierSearchTime}
+          MarkerSettlingTime: ${MarkerSettlingTime}
+          idealValue: ${idealValue}
+          LimitMode: ${LimitMode}
+      - action: guard
+        body:
+        - action: instrument_call
+          operation: source_preset
+          parameters: {}
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: source_cw
+          parameters:
+            frequency_hz: ${SSFreq * 1000000}
+            power_dbm: ${SSPow}
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: source_modulation
+          parameters:
+            enabled: false
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: source_output
+          parameters:
+            enabled: true
+          target: changed
+          frequency_target: markerFrequency
+        - action: wait
+          seconds: SettlingTime
+        - action: instrument_call
+          operation: analyzer_preset
+          parameters: {}
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_phase_noise
+          parameters: {}
+          target: changed
+          frequency_target: markerFrequency
+        - action: if
+          condition: changed > 0
+          then:
+          - action: wait
+            seconds: PhaseNoiseApplicationTime
+          else: []
+        - action: instrument_call
+          operation: analyzer_log_plot
+          parameters: {}
+          target: changed
+          frequency_target: markerFrequency
+        - action: if
+          condition: changed > 0
+          then:
+          - action: wait
+            seconds: PhaseNoiseConfigTime
+          else: []
+        - action: instrument_call
+          operation: analyzer_decades
+          parameters:
+            enabled: true
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_averaging
+          parameters:
+            enabled: false
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_carrier
+          parameters: {}
+          target: changed
+          frequency_target: markerFrequency
+        - action: wait
+          seconds: CarrierSearchTime
+        - action: for_each
+          variable: offset
+          values: PNOffsetsHz
+          body:
+          - action: instrument_call
+            operation: analyzer_marker_position
+            parameters:
+              offset_hz: ${offset}
+            target: changed
+            frequency_target: markerFrequency
+          - action: wait
+            seconds: MarkerSettlingTime + measurementDelay
+          - action: instrument_call
+            operation: analyzer_marker_read
+            parameters: {}
+            target: noise
+            frequency_target: markerFrequency
+          - action: sample
+            expression: round(noise, 3)
+            unit: dBc/Hz
+            label: '{offset:g} Hz offset'
+            metadata:
+              offset_hz: ${offset}
+            judge: true
+            parameters:
+              idealValue: ${idealValue}
+              LimitMode: ${LimitMode}
+            index: offsetIndex
+            labels: ''
+            target: margin
+          - action: append
+            target: margins
+            expression: margin
+          - action: set
+            target: offsetIndex
+            expression: offsetIndex + 1
+        cleanup:
+        - action: instrument_call
+          operation: analyzer_spectrum
+          parameters: {}
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: source_modulation
+          parameters:
+            enabled: false
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: source_output
+          parameters:
+            enabled: false
+          target: changed
+          frequency_target: markerFrequency
+      - action: result
+        expression: max(margins)
+        unit: dB margin
+        judgment: all
+        parameters: {}
+        metadata:
+          offsets_hz: ${PNOffsetsHz}
+          measurement_mode: PNOISE Log Plot
+        columns:
+          offset_hz: ${PNOffsetsHz}
+      max_steps: 10000
+      timeout_seconds: 600
+      initialization: auto
+      inputs:
+      - name: SSFreq
+        label: 信号源频率
+        type: number
+        default: 1400
+        unit: MHz
+      - name: SSPow
+        label: 信号源功率
+        type: number
+        default: -40
+        unit: dBm
+      - name: PNOffsetsHz
+        label: 相噪频偏点
+        type: list
+        default:
+        - 100
+        - 1000
+        - 10000
+        - 100000
+        unit: Hz
+      - name: SettlingTime
+        label: 稳定等待
+        type: number
+        default: 0.1
+        unit: s
+        advanced: true
+      - name: PhaseNoiseApplicationTime
+        label: 相噪应用切换等待
+        type: number
+        default: 0.1
+        unit: s
+        advanced: true
+      - name: PhaseNoiseConfigTime
+        label: 相噪配置等待
+        type: number
+        default: 0.2
+        unit: s
+        advanced: true
+      - name: CarrierSearchTime
+        label: 载波搜索等待
+        type: number
+        default: 18
+        unit: s
+        advanced: true
+      - name: MarkerSettlingTime
+        label: 标记稳定等待
+        type: number
+        default: 0.05
+        unit: s
+        advanced: true
+      - name: idealValue
+        label: 合格目标
+        type: data
+        default:
+        - -60
+        - -70
+        - -80
+        - -90
+        unit: dBc/Hz
+      - name: LimitMode
+        label: 判定方向
+        type: text
+        default: maximum
+        unit: ''
+        choices:
+        - label: 大于目标
+          value: minimum
+        - label: 小于目标
+          value: maximum
+        - label: 目标之间
+          value: inside
+        - label: 目标之外
+          value: outside
+    WorkflowInputs: {}
+- Saturation:
+    name: 饱和功率
+    steps: testWorkflowSteps
+    WorkflowMethod:
+      id: builtin.testPowerSteps
+      name: 饱和功率
+      version: 2
+      sha256: bfaeea10fd4c9a3069dfd75e94af21917225ba8b23e08ba2dd39556451ed8d2b
+    Workflow:
+      name: 饱和功率
+      variables:
+        outputs: []
+        previousOutput: 0
+        saturated: false
+        increment: 0
+        sourcePower: 0
+        markerFrequency: 0
+      steps:
+      - action: validate_parameters
+        method: testPowerSteps
+        parameters:
+          SSFreq: ${SSFreq}
+          SAMidFreq: ${SAMidFreq}
+          SASpan: ${SASpan}
+          SARLEV: ${SARLEV}
+          SARBWHz: ${SARBWHz}
+          SARBWAuto: ${SARBWAuto}
+          SAVBWHz: ${SAVBWHz}
+          SAVBWAuto: ${SAVBWAuto}
+          SSStartPow: ${SSStartPow}
+          SSStopPow: ${SSStopPow}
+          SSPowStep: ${SSPowStep}
+          SSPathLoss: ${SSPathLoss}
+          SaturationDeltaDb: ${SaturationDeltaDb}
+          PresetTime: ${PresetTime}
+          SettlingTime: ${SettlingTime}
+          idealValue: ${idealValue}
+          LimitMode: ${LimitMode}
+      - action: guard
+        body:
+        - action: instrument_call
+          operation: source_preset
+          parameters: {}
+          target: sourceChanged
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_preset
+          parameters: {}
+          target: analyzerChanged
+          frequency_target: markerFrequency
+        - action: if
+          condition: sourceChanged + analyzerChanged > 0
+          then:
+          - action: wait
+            seconds: PresetTime
+          else: []
+        - action: instrument_call
+          operation: source_cw
+          parameters:
+            frequency_hz: ${SSFreq * 1000000}
+            power_dbm: ${SSStartPow}
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: source_modulation
+          parameters:
+            enabled: false
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_spectrum
+          parameters: {}
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_offset
+          parameters:
+            offset_db: ${analyzerOffset}
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_frequency
+          parameters:
+            frequency_hz: ${SAMidFreq * 1000000}
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_span
+          parameters:
+            span_hz: ${SASpan * 1000000}
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_reference
+          parameters:
+            reference_level_dbm: ${SARLEV}
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_continuous
+          parameters:
+            enabled: true
+          target: changed
+          frequency_target: markerFrequency
+        - action: if
+          condition: SARBWAuto
+          then:
+          - action: instrument_call
+            operation: analyzer_rbw
+            parameters:
+              bandwidth_hz: 1
+              auto: true
+            target: changed
+            frequency_target: markerFrequency
+          else:
+          - action: instrument_call
+            operation: analyzer_rbw
+            parameters:
+              bandwidth_hz: ${SARBWHz}
+              auto: false
+            target: changed
+            frequency_target: markerFrequency
+        - action: if
+          condition: SAVBWAuto
+          then:
+          - action: instrument_call
+            operation: analyzer_vbw
+            parameters:
+              bandwidth_hz: 1
+              auto: true
+            target: changed
+            frequency_target: markerFrequency
+          else:
+          - action: instrument_call
+            operation: analyzer_vbw
+            parameters:
+              bandwidth_hz: ${SAVBWHz}
+              auto: false
+            target: changed
+            frequency_target: markerFrequency
+        - action: instrument_call
+          operation: source_output
+          parameters:
+            enabled: true
+          target: changed
+          frequency_target: markerFrequency
+        - action: for_range
+          variable: scanIndex
+          start: '0'
+          stop: floor((SSStopPow - SSStartPow) / SSPowStep + 0.000000001)
+          step: '1'
+          body:
+          - action: set
+            target: sourcePower
+            expression: min(SSStartPow + scanIndex * SSPowStep, SSStopPow)
+          - action: instrument_call
+            operation: source_power
+            parameters:
+              power_dbm: ${sourcePower}
+            target: changed
+            frequency_target: markerFrequency
+          - action: set
+            target: inputPower
+            expression: sourcePower - SSPathLoss
+          - action: wait
+            seconds: SettlingTime + measurementDelay
+          - action: instrument_call
+            operation: analyzer_peak
+            parameters: {}
+            target: rawOutput
+            frequency_target: markerFrequency
+          - action: set
+            target: outputPower
+            expression: round(rawOutput, 3)
+          - action: if
+            condition: scanIndex > 0
+            then:
+            - action: set
+              target: increment
+              expression: round(outputPower - previousOutput, 3)
+            else: []
+          - action: sample
+            expression: outputPower
+            unit: dBm
+            label: Pin {inputPower:.3f} dBm
+            metadata:
+              source_power_dbm: ${sourcePower}
+              input_power_dbm: ${sourcePower - SSPathLoss}
+              output_increment_db:
+                value: ${increment}
+                valid: ${scanIndex > 0}
+              marker_frequency_hz: ${markerFrequency}
+            judge: false
+            parameters: {}
+            index: '-1'
+            labels: ''
+            target: margin
+          - action: append
+            target: outputs
+            expression: outputPower
+          - action: if
+            condition: scanIndex > 0 and increment <= SaturationDeltaDb
+            then:
+            - action: set
+              target: saturated
+              expression: 'True'
+            - action: break
+            else: []
+          - action: set
+            target: previousOutput
+            expression: outputPower
+        cleanup:
+        - action: instrument_call
+          operation: source_modulation
+          parameters:
+            enabled: false
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: source_output
+          parameters:
+            enabled: false
+          target: changed
+          frequency_target: markerFrequency
+      - action: result
+        expression: last(outputs)
+        unit: dBm
+        judgment: last
+        parameters:
+          idealValue: ${idealValue}
+          LimitMode: ${LimitMode}
+        metadata:
+          saturation_detected: ${saturated}
+          saturation_delta_db:
+            value: ${increment}
+            valid: ${saturated}
+          saturation_threshold_db: ${SaturationDeltaDb}
+        columns: {}
+      max_steps: 100000
+      timeout_seconds: 600
+      initialization: auto
+      inputs:
+      - name: SSFreq
+        label: 信号源频率
+        type: number
+        default: 1400
+        unit: MHz
+      - name: SAMidFreq
+        label: 频谱仪中心频率
+        type: number
+        default: 29000
+        unit: MHz
+      - name: SASpan
+        label: 频宽
+        type: number
+        default: 5
+        unit: MHz
+      - name: SARLEV
+        label: 参考电平
+        type: number
+        default: 20
+        unit: dBm
+      - name: SARBWHz
+        label: 分辨率带宽
+        type: number
+        default: 1
+        unit: Hz
+        advanced: true
+      - name: SARBWAuto
+        label: 自动分辨率带宽
+        type: boolean
+        default: true
+        unit: ''
+        advanced: true
+      - name: SAVBWHz
+        label: 视频带宽
+        type: number
+        default: 1
+        unit: Hz
+        advanced: true
+      - name: SAVBWAuto
+        label: 自动视频带宽
+        type: boolean
+        default: true
+        unit: ''
+        advanced: true
+      - name: SSStartPow
+        label: 扫描起始功率
+        type: number
+        default: -40
+        unit: dBm
+      - name: SSStopPow
+        label: 扫描终止功率
+        type: number
+        default: -10
+        unit: dBm
+      - name: SSPowStep
+        label: 功率步进
+        type: number
+        default: 0.5
+        unit: dB
+      - name: SSPathLoss
+        label: 输入路径损耗
+        type: number
+        default: 0
+        unit: dB
+        advanced: true
+      - name: SaturationDeltaDb
+        label: 饱和增量阈值
+        type: number
+        default: 0.25
+        unit: dB
+      - name: PresetTime
+        label: 复位等待
+        type: number
+        default: 0.8
+        unit: s
+        advanced: true
+      - name: SettlingTime
+        label: 稳定等待
+        type: number
+        default: 0.1
+        unit: s
+        advanced: true
+      - name: idealValue
+        label: 合格目标
+        type: data
+        default: 25
+        unit: dBm
+      - name: LimitMode
+        label: 判定方向
+        type: text
+        default: minimum
+        unit: ''
+        choices:
+        - label: 大于目标
+          value: minimum
+        - label: 小于目标
+          value: maximum
+        - label: 目标之间
+          value: inside
+        - label: 目标之外
+          value: outside
+    WorkflowInputs: {}
+- IMD3:
+    name: IMD3
+    steps: testWorkflowSteps
+    WorkflowMethod:
+      id: builtin.testIMDSteps
+      name: IMD3
+      version: 2
+      sha256: 043ed668dabc21ea584a471f61eefa057a00a3e6b623bbb0374a7946e5e7c9a0
+    Workflow:
+      name: IMD3
+      variables:
+        sourcePower: 0
+        fundamental: 0
+        markerFrequency: 0
+        deltaOffset: 0
+      steps:
+      - action: validate_parameters
+        method: testIMDSteps
+        parameters:
+          SSFreq: ${SSFreq}
+          SAMidFreq: ${SAMidFreq}
+          SASpan: ${SASpan}
+          SARLEV: ${SARLEV}
+          SARBWHz: ${SARBWHz}
+          SARBWAuto: ${SARBWAuto}
+          SAVBWHz: ${SAVBWHz}
+          SAVBWAuto: ${SAVBWAuto}
+          SSStartPow: ${SSStartPow}
+          SSStopPow: ${SSStopPow}
+          SSPowStep: ${SSPowStep}
+          ToneSpacingHz: ${ToneSpacingHz}
+          IMDTargetPower: ${IMDTargetPower}
+          MultitoneSetupTime: ${MultitoneSetupTime}
+          SettlingTime: ${SettlingTime}
+          idealValue: ${idealValue}
+          LimitMode: ${LimitMode}
+      - action: guard
+        body:
+        - action: instrument_call
+          operation: source_preset
+          parameters: {}
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: source_cw
+          parameters:
+            frequency_hz: ${SSFreq * 1000000}
+            power_dbm: ${SSStartPow}
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: source_multitone
+          parameters:
+            spacing_hz: ${ToneSpacingHz}
+            tone_count: 2
+          target: changed
+          frequency_target: markerFrequency
+        - action: if
+          condition: changed > 0
+          then:
+          - action: wait
+            seconds: MultitoneSetupTime
+          else: []
+        - action: instrument_call
+          operation: source_output
+          parameters:
+            enabled: true
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_preset
+          parameters: {}
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_spectrum
+          parameters: {}
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_offset
+          parameters:
+            offset_db: ${analyzerOffset}
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_frequency
+          parameters:
+            frequency_hz: ${SAMidFreq * 1000000}
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_span
+          parameters:
+            span_hz: ${SASpan * 1000000}
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_reference
+          parameters:
+            reference_level_dbm: ${SARLEV}
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_continuous
+          parameters:
+            enabled: true
+          target: changed
+          frequency_target: markerFrequency
+        - action: if
+          condition: SARBWAuto
+          then:
+          - action: instrument_call
+            operation: analyzer_rbw
+            parameters:
+              bandwidth_hz: 1
+              auto: true
+            target: changed
+            frequency_target: markerFrequency
+          else:
+          - action: instrument_call
+            operation: analyzer_rbw
+            parameters:
+              bandwidth_hz: ${SARBWHz}
+              auto: false
+            target: changed
+            frequency_target: markerFrequency
+        - action: if
+          condition: SAVBWAuto
+          then:
+          - action: instrument_call
+            operation: analyzer_vbw
+            parameters:
+              bandwidth_hz: 1
+              auto: true
+            target: changed
+            frequency_target: markerFrequency
+          else:
+          - action: instrument_call
+            operation: analyzer_vbw
+            parameters:
+              bandwidth_hz: ${SAVBWHz}
+              auto: false
+            target: changed
+            frequency_target: markerFrequency
+        - action: instrument_call
+          operation: analyzer_marker_reset
+          parameters: {}
+          target: changed
+          frequency_target: markerFrequency
+        - action: set
+          target: sourcePower
+          expression: SSStartPow
+        - action: repeat
+          count: ceil((SSStopPow - SSStartPow) / SSPowStep) + 1
+          variable: scanIndex
+          body:
+          - action: wait
+            seconds: SettlingTime + measurementDelay
+          - action: instrument_call
+            operation: analyzer_peak
+            parameters: {}
+            target: fundamental
+            frequency_target: markerFrequency
+          - action: sample
+            expression: round(fundamental, 3)
+            unit: dBm
+            label: 双音基波 Pin {sourcePower:.3f} dBm
+            metadata:
+              source_power_dbm: ${sourcePower}
+              frequency_hz: ${markerFrequency}
+            judge: false
+            parameters: {}
+            index: '-1'
+            labels: ''
+            target: margin
+          - action: if
+            condition: fundamental >= IMDTargetPower or sourcePower >= SSStopPow
+            then:
+            - action: break
+            else: []
+          - action: set
+            target: sourcePower
+            expression: min(sourcePower + SSPowStep, SSStopPow)
+          - action: instrument_call
+            operation: source_power
+            parameters:
+              power_dbm: ${sourcePower}
+            target: changed
+            frequency_target: markerFrequency
+        - action: if
+          condition: markerFrequency > SAMidFreq * 1000000
+          then:
+          - action: set
+            target: deltaOffset
+            expression: ToneSpacingHz
+          else:
+          - action: set
+            target: deltaOffset
+            expression: -ToneSpacingHz
+        - action: instrument_call
+          operation: analyzer_delta
+          parameters:
+            offset_hz: ${deltaOffset}
+          target: delta
+          frequency_target: markerFrequency
+        cleanup:
+        - action: instrument_call
+          operation: source_modulation
+          parameters:
+            enabled: false
+          target: changed
+          frequency_target: markerFrequency
+        - action: instrument_call
+          operation: source_output
+          parameters:
+            enabled: false
+          target: changed
+          frequency_target: markerFrequency
+      - action: sample
+        expression: round(delta, 3)
+        unit: dB
+        label: IMD3 Delta Marker
+        metadata:
+          delta_offset_hz: ${deltaOffset}
+        judge: true
+        parameters:
+          LowerLimit: -35
+          idealValue: ${idealValue}
+          LimitMode: ${LimitMode}
+        index: '-1'
+        labels: ''
+        target: margin
+      - action: result
+        expression: round(delta, 3)
+        unit: dB
+        judgment: numeric
+        parameters:
+          LowerLimit: -35
+          idealValue: ${idealValue}
+          LimitMode: ${LimitMode}
+        metadata:
+          tone_spacing_hz: ${ToneSpacingHz}
+          source_power_dbm: ${sourcePower}
+          target_output_dbm: ${IMDTargetPower}
+          target_reached: ${fundamental >= IMDTargetPower}
+        columns: {}
+      max_steps: 100000
+      timeout_seconds: 600
+      initialization: auto
+      inputs:
+      - name: SSFreq
+        label: 信号源频率
+        type: number
+        default: 1400
+        unit: MHz
+      - name: SAMidFreq
+        label: 频谱仪中心频率
+        type: number
+        default: 29000
+        unit: MHz
+      - name: SASpan
+        label: 频宽
+        type: number
+        default: 5
+        unit: MHz
+      - name: SARLEV
+        label: 参考电平
+        type: number
+        default: 20
+        unit: dBm
+      - name: SARBWHz
+        label: 分辨率带宽
+        type: number
+        default: 1
+        unit: Hz
+        advanced: true
+      - name: SARBWAuto
+        label: 自动分辨率带宽
+        type: boolean
+        default: true
+        unit: ''
+        advanced: true
+      - name: SAVBWHz
+        label: 视频带宽
+        type: number
+        default: 1
+        unit: Hz
+        advanced: true
+      - name: SAVBWAuto
+        label: 自动视频带宽
+        type: boolean
+        default: true
+        unit: ''
+        advanced: true
+      - name: SSStartPow
+        label: 扫描起始功率
+        type: number
+        default: -40
+        unit: dBm
+      - name: SSStopPow
+        label: 扫描终止功率
+        type: number
+        default: -10
+        unit: dBm
+      - name: SSPowStep
+        label: 功率步进
+        type: number
+        default: 0.5
+        unit: dB
+      - name: ToneSpacingHz
+        label: 双音间隔
+        type: number
+        default: 1000000
+        unit: Hz
+      - name: IMDTargetPower
+        label: IMD 目标输出
+        type: number
+        default: 20
+        unit: dBm
+      - name: MultitoneSetupTime
+        label: 双音配置等待
+        type: number
+        default: 2
+        unit: s
+        advanced: true
+      - name: SettlingTime
+        label: 稳定等待
+        type: number
+        default: 0.1
+        unit: s
+        advanced: true
+      - name: idealValue
+        label: 合格目标
+        type: data
+        default: -35
+        unit: dB
+      - name: LimitMode
+        label: 判定方向
+        type: text
+        default: maximum
+        unit: ''
+        choices:
+        - label: 大于目标
+          value: minimum
+        - label: 小于目标
+          value: maximum
+        - label: 目标之间
+          value: inside
+        - label: 目标之外
+          value: outside
+    WorkflowInputs: {}

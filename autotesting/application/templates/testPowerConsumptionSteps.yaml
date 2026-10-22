@@ -1,0 +1,109 @@
+name: 功耗统计
+variables:
+  channelValues: []
+  channelValue: 0
+  total: 0
+steps:
+- action: validate_parameters
+  method: testPowerConsumptionSteps
+  parameters:
+    CalcItem: ${CalcItem}
+    PowerStatistic: ${PowerStatistic}
+    PowerChannels: ${PowerChannels}
+    idealValue: ${idealValue}
+    LimitMode: ${LimitMode}
+- action: collect
+  kind: power
+  parameters:
+    CalcItem: ${CalcItem}
+    PowerChannels: ${PowerChannels}
+  unit: ''
+  target: totals
+- action: statistic_input
+  target: total
+  source: totals
+  parameter: PowerStatistic
+- action: for_each
+  variable: channel
+  values: unique(PowerChannels)
+  body:
+  - action: channel_samples
+    channel: channel
+    target: channelValues
+  - action: statistic_input
+    target: channelValue
+    source: channelValues
+    parameter: PowerStatistic
+  - action: sample
+    expression: channelValue
+    unit: W
+    label: CH{channel:g} 功耗{PowerStatistic:label}
+    metadata:
+      channel: ${channel}
+      statistic: ${PowerStatistic}
+    judge: false
+    parameters: {}
+    index: '-1'
+    labels: ''
+    target: margin
+- action: result
+  expression: total
+  unit: W
+  judgment: numeric
+  parameters:
+    idealValue: ${idealValue}
+    LimitMode: ${LimitMode}
+  metadata:
+    statistic: ${PowerStatistic}
+  columns: {}
+max_steps: 10000
+timeout_seconds: 600
+initialization: auto
+inputs:
+- name: CalcItem
+  label: 依赖测试项 ID
+  type: references
+  default:
+  - Gain1
+  - Gain2
+  unit: ''
+- name: PowerStatistic
+  label: 功耗统计方式
+  type: text
+  default: average
+  unit: ''
+  choices:
+  - label: 最大值
+    value: maximum
+  - label: 最小值
+    value: minimum
+  - label: 平均值
+    value: average
+  - label: 极差
+    value: range
+- name: PowerChannels
+  label: 功耗统计通道
+  type: list
+  default:
+  - 1
+  unit: ''
+  control: channels
+- name: idealValue
+  label: 合格目标
+  type: data
+  default: 10
+  unit: W
+- name: LimitMode
+  label: 判定方向
+  type: text
+  default: maximum
+  unit: ''
+  choices:
+  - label: 大于目标
+    value: minimum
+  - label: 小于目标
+    value: maximum
+  - label: 目标之间
+    value: inside
+  - label: 目标之外
+    value: outside

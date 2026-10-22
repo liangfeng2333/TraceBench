@@ -1,0 +1,31 @@
+---
+project:
+  name: ExampleProduct
+  version: 1.0.0
+  description: 新产品配置示例
+
+# 每个列表元素只能包含一个唯一的测试项 ID。
+testProgress:
+  - gain_1:
+      name: Gain 1.4GHz
+      steps: testGainSteps
+      SSFreq: 1400
+      SSPow: -40
+      idealValue: 65
+      LimitMode: minimum
+      SAMidFreq: 29000
+      SASpan: 5
+      SARLEV: 35
+      SSPathLoss: 0
+      SettlingTime: 0.2
+  - phase_noise:
+      name: Phase Noise
+      steps: testPNSteps
+      SSFreq: 1400
+      SSPow: -40
+      idealValue: [-63, -73, -83, -93]
+      LimitMode: maximum
+      PNOffsetsHz: [100, 1000, 10000, 100000]
+      CarrierSearchTime: 18
+      MarkerSettlingTime: 0.05
+      SettlingTime: 0.1

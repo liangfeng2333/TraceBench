@@ -1,0 +1,348 @@
+"""按项目 YAML 顺序调度已注册的射频测试步骤。"""
+
+import logging
+import math
+import time
+from collections import OrderedDict
+from dataclasses import replace
+from threading import Event
+from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+
+from autotesting.application.config_service import ConfigService
+from autotesting.application.instrument_connection_service import InstrumentConnectionService
+from autotesting.application.rf_test_steps import (
+    SignalSource,
+    TestExecutionContext,
+    TestExecutionCancelled,
+    TestStepRegistry,
+    create_default_test_step_registry,
+    power_channels,
+    power_sample_issue,
+)
+from autotesting.application.power_sampling import PowerSampler
+from autotesting.application.instrument_state import InstrumentStateManager
+from autotesting.application.workflow_modules import workflow_dependencies
+from autotesting.application.ports import SerialCommandSender
+from autotesting.domain.models import ConfigurationError, PowerControl, ProjectConfig, TestItem, parse_serial_commands
+from autotesting.domain.test_results import TestResult, TestStatus
+
+
+logger = logging.getLogger(__name__)
+
+
+class TestExecutionService:
+    """把配置中的 ``steps`` 名称解析并执行，保存同一轮测试的依赖结果。"""
+
+    def __init__(
+        self,
+        config_service: ConfigService,
+        instruments: InstrumentConnectionService,
+        registry: Optional[TestStepRegistry] = None,
+        second_signal_source: Optional[SignalSource] = None,
+        sleep: Optional[Callable[[float], None]] = None,
+        is_cancelled: Optional[Callable[[], bool]] = None,
+        serial_command_sender: Optional[SerialCommandSender] = None,
+    ) -> None:
+        self._config_service = config_service
+        self._instruments = InstrumentStateManager(instruments, self._wait)
+        self._registry = registry or create_default_test_step_registry()
+        self._second_signal_source = second_signal_source
+        self._sleep = sleep
+        self._is_cancelled = is_cancelled
+        self._serial_command_sender = serial_command_sender
+        self._cancel_event = Event()
+        self._analyzer_amplitude_offset_db = 0.0
+        self._measurement_delay_seconds = 0.0
+        self._results: "OrderedDict[str, TestResult]" = OrderedDict()
+
+    @property
+    def available_steps(self) -> Tuple[str, ...]:
+        return self._registry.names
+
+    @property
+    def results(self) -> Dict[str, TestResult]:
+        return dict(self._results)
+
+    def clear_results(self) -> None:
+        self._results.clear()
+
+    def set_serial_command_sender(self, sender: SerialCommandSender) -> None:
+        self._serial_command_sender = sender
+
+    def request_cancel(self) -> None:
+        """可由界面线程调用，唤醒正在等待的测试线程。"""
+        self._cancel_event.set()
+
+    def reset_cancellation(self) -> None:
+        """只在上一任务完成、准备启动下一轮时重置。"""
+        self._cancel_event.clear()
+
+    def _cancelled(self) -> bool:
+        return self._cancel_event.is_set() or bool(self._is_cancelled and self._is_cancelled())
+
+    def _check_cancelled(self) -> None:
+        if self._cancelled():
+            raise TestExecutionCancelled("测试已取消")
+
+    def _wait(self, seconds: float) -> None:
+        self._check_cancelled()
+        if self._sleep is not None:
+            self._sleep(seconds)
+        else:
+            deadline = time.monotonic() + seconds
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self._cancel_event.wait(min(remaining, 0.05))
+                self._check_cancelled()
+        self._check_cancelled()
+
+    @property
+    def analyzer_amplitude_offset_db(self) -> float:
+        return self._analyzer_amplitude_offset_db
+
+    def set_analyzer_amplitude_offset_db(self, offset_db: float) -> None:
+        """设置后续测试写入频谱仪的外部衰减补偿。"""
+        value = float(offset_db)
+        if not math.isfinite(value) or not -200.0 <= value <= 200.0:
+            raise ValueError(f"频谱仪衰减补偿必须在 -200～200 dB 范围内: {offset_db}")
+        self._analyzer_amplitude_offset_db = value
+
+    @property
+    def measurement_delay_seconds(self) -> float:
+        return self._measurement_delay_seconds
+
+    def set_measurement_delay_seconds(self, seconds: float) -> None:
+        """设置额外测量稳定等待，精度为 0.01 秒。"""
+        value = float(seconds)
+        if not math.isfinite(value) or not 0.0 <= value <= 5.0:
+            raise ValueError("测试延时必须在 0～5 秒范围内")
+        centiseconds = round(value * 100)
+        if not math.isclose(value * 100, centiseconds, abs_tol=1e-9):
+            raise ValueError("测试延时最多保留两位小数")
+        self._measurement_delay_seconds = centiseconds / 100.0
+
+    def result(self, item_id: str) -> TestResult:
+        try:
+            return self._results[item_id]
+        except KeyError as exc:
+            raise ConfigurationError(f"测试项尚无执行结果: {item_id}") from exc
+
+    def execute_item(self, item_id: str, *, on_workflow_event=None) -> TestResult:
+        item = self._config_service.get_test_item(item_id)
+        return self.execute_test_item(item, on_workflow_event=on_workflow_event)
+
+    def validate_configuration(
+        self, item_ids: Optional[Iterable[str]] = None, *, config: Optional[ProjectConfig] = None,
+    ) -> Dict[str, str]:
+        """只校验步骤名和 YAML 参数，不访问仪器、不发送任何 SCPI 指令。"""
+        all_items = config.test_items if config is not None else self._config_service.list_test_items()
+        configured_items = self._select_configured_items(item_ids, all_items)
+        return self._validate_plan(configured_items, all_items, {})
+
+    def validate_execution_plan(self, item_ids: Iterable[str]) -> Dict[str, str]:
+        """校验实际执行顺序；允许继续/单测引用本轮已完成的有效结果。"""
+        all_items = self._config_service.list_test_items()
+        return self._validate_plan(
+            self._select_configured_items(item_ids, all_items), all_items, self._results,
+        )
+
+    def _validate_plan(
+        self, items: Sequence[TestItem], all_items: Sequence[TestItem],
+        cached: Mapping[str, TestResult],
+    ) -> Dict[str, str]:
+        issues: Dict[str, str] = {}
+        positions = {item.item_id: index for index, item in enumerate(items)}
+        for index, item in enumerate(items):
+            try:
+                if not item.step:
+                    raise ConfigurationError(f"测试项 {item.item_id} 未配置 steps")
+                self._registry.resolve(item.step).validate(item)
+                policy = item.parameters.get("InstrumentInitialization", item.parameters.get("Workflow", {}).get("initialization", "auto"))
+                if policy not in {"auto", "always"}:
+                    raise ConfigurationError("仪器初始化策略必须是 auto 或 always")
+                if workflow_dependencies(item):
+                    for reference, channels in workflow_dependencies(item):
+                        dependency = self._resolve_dependency(reference, all_items)
+                        if dependency.item_id in positions:
+                            if positions[dependency.item_id] >= index:
+                                raise ConfigurationError(f"依赖项 {reference} 必须在 {item.item_id} 之前执行")
+                            if dependency.item_id in issues:
+                                raise ConfigurationError(f"依赖项 {reference} 的配置无效")
+                        else:
+                            result = cached.get(dependency.item_id)
+                            if result is None or result.status is TestStatus.ERROR:
+                                raise ConfigurationError(f"依赖项 {reference} 未选中，且本轮没有有效结果")
+                            if channels:
+                                issue = power_sample_issue(result, channels)
+                                if issue:
+                                    raise ConfigurationError(f"依赖项 {reference}: {issue}")
+                            elif result.value is None:
+                                raise ConfigurationError(f"依赖项 {reference} 没有有效数值")
+            except Exception as exc:
+                issues[item.item_id] = str(exc)
+        return issues
+
+    @staticmethod
+    def _resolve_dependency(reference: str, items: Sequence[TestItem]) -> TestItem:
+        matches = [item for item in items if item.item_id == reference]
+        if not matches:
+            matches = [item for item in items if item.name == reference]
+        if len(matches) != 1:
+            raise ConfigurationError(f"依赖项不存在或名称不唯一: {reference}；请使用测试项 ID")
+        return matches[0]
+
+    def execute_test_item(self, item: TestItem, *, on_workflow_event=None) -> TestResult:
+        # 重测立即使旧结果及依赖它的计算结果失效。
+        self._invalidate_results_from(item)
+        self._instruments.begin_item(item.parameters.get("InstrumentInitialization", item.parameters.get("Workflow", {}).get("initialization", "auto")))
+        sampler = PowerSampler(lambda: self._instruments.power_supply(), self._sampling_channels(item))
+        context_arguments = {
+            "instruments": self._instruments,
+            "results_by_id": self._results,
+            "second_signal_source": self._second_signal_source,
+            "analyzer_amplitude_offset_db": self._analyzer_amplitude_offset_db,
+            "measurement_delay_seconds": self._measurement_delay_seconds,
+            "sleep": self._wait,
+            "is_cancelled": self._cancelled,
+            "serial_command_sender": self._serial_command_sender,
+            "on_workflow_event": on_workflow_event,
+        }
+        result = None
+        try:
+            self._check_cancelled()
+            if not item.step:
+                raise ConfigurationError(f"测试项 {item.item_id} 未配置 steps")
+            step = self._registry.resolve(item.step)
+            self._control_power(item, item.power_on, enabled=True)
+            self._check_cancelled()
+            self._send_serial_commands(item, "BeforeTestCommands")
+            completed = False
+            try:
+                sampler.start()
+                self._check_cancelled()
+                result = step.execute(item, TestExecutionContext(**context_arguments))
+                self._check_cancelled()
+                completed = result.status is not TestStatus.ERROR
+            finally:
+                sampler.stop(completed=completed)
+            self._check_cancelled()
+            result = replace(result, metadata={**result.metadata, **sampler.metadata})
+            if completed:
+                self._send_serial_commands(item, "AfterTestCommands")
+                self._control_power(item, item.power_off, enabled=False)
+        except Exception as exc:
+            self._instruments.invalidate(self._instruments.touched, "测试报错或取消")
+            self._results[item.item_id] = replace(
+                TestResult.error_result(item.item_id, item.name, item.step, str(exc)),
+                metadata={**(result.metadata if result is not None else {}),
+                          **getattr(exc, "workflow_metadata", {}), **sampler.metadata,
+                          "instrument_actions": list(self._instruments.events)},
+                measurements=getattr(exc, "workflow_measurements", result.measurements if result is not None else ()),
+            )
+            raise
+        result = replace(result, metadata={**result.metadata, "instrument_actions": list(self._instruments.events)})
+        self._results[item.item_id] = result
+        return result
+
+    def _send_serial_commands(self, item: TestItem, key: str) -> None:
+        self._check_cancelled()
+        if self._serial_command_sender is None:
+            return
+        commands = parse_serial_commands(item.parameters.get(key))
+        if commands:
+            try:
+                self._serial_command_sender.send_commands(commands, is_cancelled=self._cancelled)
+            except Exception as exc:
+                self._check_cancelled()
+                raise RuntimeError(f"测试项 {item.item_id} 的 {key} 发送失败: {exc}") from exc
+        self._check_cancelled()
+
+    def _sampling_channels(self, item: TestItem) -> List[int]:
+        channels = set()
+        all_items = self._config_service.list_test_items()
+        for consumer in all_items:
+            try:
+                for reference, selected in workflow_dependencies(consumer):
+                    if selected and self._resolve_dependency(reference, all_items).item_id == item.item_id:
+                        channels.update(selected)
+            except (ValueError, TypeError, RuntimeError):
+                # 无效功耗配置由预检报告，不影响被依赖的原测试项。
+                continue
+        return sorted(channels)
+
+    def _control_power(self, item: TestItem, control: PowerControl, *, enabled: bool) -> None:
+        if not control.enabled:
+            return
+        try:
+            supply = self._instruments.power_supply()
+            if enabled:
+                supply.set_voltage(control.channel, control.voltage)
+            supply.set_output(control.channel, enabled)
+        except Exception as exc:
+            # 辅助电源操作不改变测试结果，也不进入界面的失败暂停流程。
+            logger.warning(
+                "测试项 %s %s电源 CH%s 失败，继续测试: %s",
+                item.item_id, "开启" if enabled else "关闭", control.channel, exc,
+            )
+
+    def _invalidate_results_from(self, item: TestItem) -> None:
+        invalid_ids = {item.item_id}
+        invalid_names = {item.name}
+        candidates = self._config_service.list_test_items()
+        changed = True
+        while changed:
+            changed = False
+            for candidate in candidates:
+                if candidate.item_id in invalid_ids:
+                    continue
+                try:
+                    references = [reference for reference, _ in workflow_dependencies(candidate)]
+                except (ConfigurationError, TypeError, KeyError):
+                    continue
+                if any(reference in invalid_ids or reference in invalid_names for reference in references):
+                    invalid_ids.add(candidate.item_id)
+                    invalid_names.add(candidate.name)
+                    changed = True
+        for item_id in invalid_ids:
+            self._results.pop(item_id, None)
+
+    def execute_items(
+        self,
+        item_ids: Optional[Iterable[str]] = None,
+        continue_on_error: bool = False,
+    ) -> List[TestResult]:
+        selected_items = self._select_configured_items(item_ids)
+        issues = self.validate_execution_plan(item.item_id for item in selected_items)
+        if issues:
+            raise ConfigurationError("；".join(f"{key}: {message}" for key, message in issues.items()))
+
+        results = []
+        for item in selected_items:
+            try:
+                result = self.execute_test_item(item)
+            except TestExecutionCancelled:
+                raise
+            except Exception as exc:
+                if not continue_on_error:
+                    raise
+                result = self._results.get(item.item_id) or TestResult.error_result(item.item_id, item.name, item.step, str(exc))
+                self._results[item.item_id] = result
+            results.append(result)
+        return results
+
+    def _select_configured_items(
+        self,
+        item_ids: Optional[Iterable[str]],
+        configured_items: Optional[Sequence[TestItem]] = None,
+    ) -> List[TestItem]:
+        configured_items = list(configured_items) if configured_items is not None else self._config_service.list_test_items()
+        if item_ids is None:
+            return configured_items
+        requested = list(dict.fromkeys(item_ids))
+        items_by_id = {item.item_id: item for item in configured_items}
+        unknown = sorted(set(requested).difference(items_by_id))
+        if unknown:
+            raise ConfigurationError(f"项目中不存在测试项: {', '.join(unknown)}")
+        return [items_by_id[item_id] for item_id in requested]
