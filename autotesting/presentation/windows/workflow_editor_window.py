@@ -6,16 +6,20 @@ from uuid import uuid4
 import yaml
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
     QHeaderView, QInputDialog, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QMessageBox,
     QSpinBox, QSplitter, QToolButton, QTabWidget, QTableWidget, QTableWidgetItem, QScrollArea,
-    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget,
 )
 
 from autotesting.application.workflow_schema import LOOP_ACTIONS, ACTIONS, action_summary, empty_workflow, expression_kind, new_action
 from autotesting.application.workflow_test_step import WorkflowValidationError, validate_workflow, workflow_scope
 from autotesting.application.workflow_inputs import INPUT_TYPES, input_specs
 from autotesting.presentation.windows.workflow_expression_edit import expression_widget
+from autotesting.presentation.windows.combo_wheel_guard import ScrollSafeComboBox
+from autotesting.presentation.windows.operation_progress import run_with_progress
+from autotesting.presentation.windows.list_edit_actions import ListEditActions, ListUndoHistory
+from autotesting.application.workflow_editing import clone_steps, walk_steps
 from autotesting.domain.models import ConfigurationError, parse_serial_commands
 from autotesting.presentation.windows.workflow_controls import (
     ActionPicker, ValueEditor, ConditionEditor, RuleEditor, MappingEditor, DependencyEditor, TableEditor, TableDefinitionEditor, MeasurementNameEditor)
@@ -38,6 +42,8 @@ class WorkflowEditorDialog(QDialog):
         self._fields = {}
         self._rebuilding = False
         self._items = {}
+        self._step_clipboard = None
+        self._undo_history = ListUndoHistory(self._restore_step_state)
         root = QVBoxLayout(self)
         top = QHBoxLayout()
         top.addWidget(QLabel("方法名称"))
@@ -68,7 +74,7 @@ class WorkflowEditorDialog(QDialog):
         root.addWidget(self.advanced_options)
         policy_row = QHBoxLayout()
         policy_row.addWidget(QLabel("仪器初始化"))
-        self.initialization_combo = QComboBox()
+        self.initialization_combo = ScrollSafeComboBox()
         self.initialization_combo.addItem("自动复用已知状态", "auto")
         self.initialization_combo.addItem("每次强制初始化", "always")
         self.initialization_combo.setCurrentIndex(self.initialization_combo.findData(self._workflow.get("initialization", "auto")))
@@ -83,6 +89,8 @@ class WorkflowEditorDialog(QDialog):
         root.addWidget(splitter, 1)
         self.tree = QTreeWidget()
         self.tree.setObjectName("workflowTree")
+        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.tree.setToolTip('Ctrl / Shift 多选；右侧编辑当前步骤；Ctrl+C / Ctrl+V / Ctrl+X / Delete 操作选中步骤；Ctrl+Z 撤销列表操作')
         self.tree.setHeaderLabels(["测试步骤", "参数摘要"])
         self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
@@ -151,10 +159,12 @@ class WorkflowEditorDialog(QDialog):
         self.add_button = QPushButton("添加步骤")
         self.child_button = QPushButton("添加子步骤")
         self.copy_button = QPushButton("复制")
+        self.cut_button = QPushButton("剪切")
+        self.paste_button = QPushButton("粘贴")
         self.delete_button = QPushButton("删除")
         self.up_button = QPushButton("上移")
         self.down_button = QPushButton("下移")
-        for button in (self.add_button, self.child_button, self.copy_button,
+        for button in (self.add_button, self.child_button, self.copy_button, self.cut_button, self.paste_button,
                        self.delete_button, self.up_button, self.down_button):
             toolbar.addWidget(button)
         toolbar.addStretch()
@@ -173,6 +183,8 @@ class WorkflowEditorDialog(QDialog):
         self.add_button.clicked.connect(lambda: self._ask_action(False))
         self.child_button.clicked.connect(lambda: self._ask_action(True))
         self.copy_button.clicked.connect(self.copy_action)
+        self.cut_button.clicked.connect(self.cut_action)
+        self.paste_button.clicked.connect(self.paste_action)
         self.delete_button.clicked.connect(self.delete_action)
         self.up_button.clicked.connect(lambda: self.move_action(-1))
         self.down_button.clicked.connect(lambda: self.move_action(1))
@@ -180,6 +192,12 @@ class WorkflowEditorDialog(QDialog):
         self.tree.currentItemChanged.connect(self._selection_changed)
         self.tabs.currentChanged.connect(self._tab_changed)
         self.advanced_toggle.toggled.connect(self._toggle_advanced)
+        self.list_actions = ListEditActions(self.tree, self.copy_action, self.paste_action,
+            self.cut_action, self.delete_action, self.undo_action)
+        for button in (self.add_button, self.child_button, self.copy_button, self.cut_button,
+                self.paste_button, self.delete_button, self.up_button, self.down_button):
+            button.addAction(self.list_actions.actions['undo'])
+        self.tree.itemSelectionChanged.connect(self._update_buttons)
         self._rebuild()
 
     def _toggle_advanced(self, enabled):
@@ -222,7 +240,7 @@ class WorkflowEditorDialog(QDialog):
         self.input_table.insertRow(row)
         for column, key in enumerate(("name", "label", "type", "default", "unit", "minimum", "maximum")):
             if key == "type":
-                combo = QComboBox()
+                combo = ScrollSafeComboBox()
                 for label, kind in INPUT_TYPES:
                     combo.addItem(label, kind)
                 combo.setCurrentIndex(combo.findData(definition.get(key, "number")))
@@ -278,7 +296,7 @@ class WorkflowEditorDialog(QDialog):
         advanced = QCheckBox("归入高级参数（调用时默认折叠）")
         advanced.setChecked(spec.get("advanced", False))
         layout.addRow(advanced)
-        control = QComboBox()
+        control = ScrollSafeComboBox()
         control.addItem("自动表单", "")
         control.addItem("电源通道多选", "channels")
         control.addItem("测量点表格", "table")
@@ -410,7 +428,7 @@ class WorkflowEditorDialog(QDialog):
             value = node.get(field.key, field.default)
             hidden = field.advanced or field.kind == "name" or field.key in {"metadata", "columns", "index", "labels", "judge"}
             if node["action"] == "append" and field.key == "target":
-                widget = QComboBox()
+                widget = ScrollSafeComboBox()
                 for key,info in symbols.items():
                     if info.kind == "list" and key not in inputs: widget.addItem(labels.get(key,key),key)
                 widget.setCurrentIndex(widget.findData(value))
@@ -432,7 +450,7 @@ class WorkflowEditorDialog(QDialog):
                 widget = ValueEditor(value, symbols, labels, inputs, expected="boolean", storage="boolean")
             elif field.kind == "choice":
                 if field.key == "kind":
-                    widget = QComboBox()
+                    widget = ScrollSafeComboBox()
                     for label,data in field.choices: widget.addItem(label,data)
                     widget.setCurrentIndex(widget.findData(value))
                     widget.currentIndexChanged.connect(self._dependent_changed)
@@ -445,18 +463,18 @@ class WorkflowEditorDialog(QDialog):
                 widget = QPlainTextEdit(value if isinstance(value,str) else "\n".join(value))
                 widget.setMaximumHeight(120);widget.setPlaceholderText("AA 03 01 EE\nAA 03 02 EE")
             elif field.key == "source" and node["action"] == "for_table":
-                widget = QComboBox()
+                widget = ScrollSafeComboBox()
                 for definition in draft.get("inputs",[]):
                     if definition["type"] == "table": widget.addItem(definition.get("label",definition["name"]),definition["name"])
                 widget.setCurrentIndex(widget.findData(value))
             elif field.key == "column" and node["action"] == "sample":
-                widget=QComboBox();widget.addItem("选择当前测量点的数值列","")
+                widget=ScrollSafeComboBox();widget.addItem("选择当前测量点的数值列","")
                 prefixes=[entry.node["variable"]+"_" for entry in self._items.values() if hasattr(entry,"node") and entry.node["action"]=="for_table"]
                 for key,info in symbols.items():
                     if info.kind=="number" and any(key.startswith(prefix) for prefix in prefixes):widget.addItem(labels.get(key,key),key)
                 widget.setCurrentIndex(widget.findData(value))
             elif field.key == "reference" and node["action"] in {"dependency_value","dependency_values"}:
-                widget=QComboBox()
+                widget=ScrollSafeComboBox()
                 for key,title in self.references:widget.addItem(title,key)
                 if widget.findData(value)<0 and value:widget.addItem(value,value)
                 widget.setCurrentIndex(widget.findData(value))
@@ -544,8 +562,17 @@ class WorkflowEditorDialog(QDialog):
             text=re.sub(pattern,lambda match:labels[match[0]],text)
         return text
 
-    def _rebuild(self, selected=None):
-        expanded = {id(item.node) for item in self._items.values() if hasattr(item,"node") and item.isExpanded()}
+    def _rebuild(self, selected=None, selected_nodes=()):
+        expanded = {}
+        iterator = QTreeWidgetItemIterator(self.tree)
+        while iterator.value() is not None:
+            item = iterator.value()
+            if hasattr(item, "node"):
+                expanded[("node", id(item.node))] = item.isExpanded()
+            elif hasattr(item, "branch_nodes"):
+                expanded[("branch", id(item.branch_nodes))] = item.isExpanded()
+            iterator += 1
+        scroll = self.tree.verticalScrollBar().value()
         self._rebuilding = True
         self._selected_node = None
         self._fields = {}
@@ -571,8 +598,11 @@ class WorkflowEditorDialog(QDialog):
                     branch = QTreeWidgetItem(item, [label, ""])
                     branch.branch_nodes = children
                     branch.path = path + "." + key
+                    if children is selected:
+                        chosen = branch
                     add(children, branch, branch.path)
-                item.setExpanded(node["action"] != "group" or id(node) in expanded)
+                    branch.setExpanded(expanded.get(("branch", id(children)), False))
+                item.setExpanded(expanded.get(("node", id(node)), node["action"] != "group"))
 
         add(self._workflow["steps"], self.tree)
         cleanup = self._workflow.get("cleanup", [])
@@ -580,35 +610,139 @@ class WorkflowEditorDialog(QDialog):
         cleanup_item.branch_nodes = cleanup
         cleanup_item.path = "cleanup"
         add(cleanup, cleanup_item, "cleanup")
-        cleanup_item.setExpanded(False)
+        cleanup_item.setExpanded(expanded.get(("branch", id(cleanup)), False))
+        if cleanup is selected:
+            chosen = cleanup_item
         self._cleanup_nodes = cleanup
         self.tree.resizeColumnToContents(0)
         self._rebuilding = False
-        if chosen is None and self.tree.topLevelItemCount():
+        emptied_main = selected is self._workflow['steps'] and not self._workflow['steps']
+        if chosen is None and self.tree.topLevelItemCount() and not emptied_main:
             chosen = self.tree.topLevelItem(0)
         self.tree.setCurrentItem(chosen)
+        if selected_nodes:
+            selected_ids = {id(node) for node in selected_nodes}
+            blocked = self.tree.blockSignals(True)
+            self.tree.clearSelection()
+            for item in self._items.values():
+                item.setSelected(id(item.node) in selected_ids)
+            self.tree.blockSignals(blocked)
+            self._update_buttons()
+        self.tree.verticalScrollBar().setValue(scroll)
         if selected is not None and chosen is not None:
             ancestor=chosen.parent()
             while ancestor is not None:
                 ancestor.setExpanded(True)
                 ancestor=ancestor.parent()
+            self.tree.scrollToItem(chosen)
         if chosen is None:
             self._show_properties()
             self._update_buttons()
 
     def _update_buttons(self):
+        if self._rebuilding:
+            return
         item = self.tree.currentItem()
         node = getattr(item, "node", None)
-        self.copy_button.setEnabled(node is not None and node["action"] not in {"output", "module_output", "result"})
-        self.delete_button.setEnabled(node is not None)
+        selected = self._selected_steps()
+        self.list_actions.refresh(selected, self._step_clipboard, self._undo_history.label)
+        self.copy_button.setEnabled(bool(selected))
+        self.cut_button.setEnabled(bool(selected))
+        self.paste_button.setEnabled(bool(self._step_clipboard))
+        self.delete_button.setEnabled(bool(selected))
         self.child_button.setEnabled(hasattr(item, "branch_nodes") or bool(node and ACTIONS[node["action"]].branches))
-        if node is not None:
+        if node is not None and len(selected) == 1 and selected[0] is item:
             index = next(i for i, value in enumerate(item.nodes) if value is node)
             self.up_button.setEnabled(index > 0)
             self.down_button.setEnabled(index < len(item.nodes) - 1)
         else:
             self.up_button.setEnabled(False)
             self.down_button.setEnabled(False)
+
+    def _step_state(self):
+        self._capture()
+        structure = []
+
+        def remember(nodes):
+            # 只记录列表结构，存留节点的后续参数编辑仍保留在节点对象上。
+            structure.append((nodes, tuple(nodes)))
+            for node in nodes:
+                for key, _ in ACTIONS[node['action']].branches:
+                    remember(node[key])
+
+        remember(self._workflow['steps'])
+        remember(self._cleanup_nodes)
+        view = {}
+        iterator = QTreeWidgetItemIterator(self.tree)
+        while iterator.value() is not None:
+            item = iterator.value()
+            view[item.path] = (item.isExpanded(), item.isSelected())
+            iterator += 1
+        current = self.tree.currentItem()
+        return {
+            'structure': structure,
+            'cleanup': self._cleanup_nodes,
+            'had_cleanup': 'cleanup' in self._workflow,
+            'view': view,
+            'current': current.path if current is not None else None,
+            'scroll': self.tree.verticalScrollBar().value(),
+            'variable_items': tuple(self.variable_table.item(row, 0)
+                for row in range(self.variable_table.rowCount())),
+            'clipboard': self._step_clipboard,
+        }
+
+    def _remember_step_edit(self, label, state):
+        previous = {id(item) for item in state['variable_items']}
+        state['created_variables'] = tuple(self.variable_table.item(row, 0)
+            for row in range(self.variable_table.rowCount())
+            if id(self.variable_table.item(row, 0)) not in previous)
+        state['clipboard_after'] = self._step_clipboard
+        self._undo_history.record(label, state)
+        self._update_buttons()
+
+    def _restore_step_state(self, state):
+        self._capture()
+        self._selected_node = None
+        self._fields = {}
+        for nodes, contents in state['structure']:
+            nodes[:] = contents
+        if state['had_cleanup'] or state['cleanup']:
+            self._workflow['cleanup'] = state['cleanup']
+        else:
+            self._workflow.pop('cleanup', None)
+        created = {id(item) for item in state['created_variables']}
+        for row in range(self.variable_table.rowCount() - 1, -1, -1):
+            if id(self.variable_table.item(row, 0)) in created:
+                self.variable_table.removeRow(row)
+        if self._step_clipboard is state['clipboard_after']:
+            self._step_clipboard = state['clipboard']
+        self._rebuild()
+        blocked = self.tree.blockSignals(True)
+        items = []
+        current = None
+        iterator = QTreeWidgetItemIterator(self.tree)
+        while iterator.value() is not None:
+            item = iterator.value()
+            items.append(item)
+            if item.path == state['current']:
+                current = item
+            iterator += 1
+        self.tree.setCurrentItem(current)
+        for item in items:
+            expanded, selected = state['view'].get(item.path, (False, False))
+            item.setExpanded(expanded)
+            item.setSelected(selected)
+        self.tree.blockSignals(blocked)
+        self._selected_node = getattr(current, 'node', None)
+        self._show_properties()
+        self.tree.verticalScrollBar().setValue(state['scroll'])
+
+    def undo_action(self):
+        label = self._undo_history.undo()
+        if label:
+            self.status_label.setStyleSheet('')
+            self.status_label.setText('已撤销：' + label)
+        self._update_buttons()
 
     def _ask_action(self, as_child):
         item = self.tree.currentItem()
@@ -660,6 +794,7 @@ class WorkflowEditorDialog(QDialog):
                 self.status_label.setText("结束清理只允许关闭 RF、关闭调制和恢复频谱模式。")
                 return
             if "enabled" in added: added["enabled"]=False
+        before = self._step_state()
         identifier=uuid4().hex[:10]
         if "target" in added: added["target"]="value_"+identifier
         if "frequency_target" in added: added["frequency_target"]="frequency_"+identifier
@@ -675,27 +810,140 @@ class WorkflowEditorDialog(QDialog):
         nodes.insert(index, added)
         self._rebuild(added)
         self.tabs.setCurrentIndex(0)
+        self._remember_step_edit('新增步骤', before)
 
     def copy_action(self):
         self._capture()
-        item = self.tree.currentItem()
-        if getattr(item, "node", None) is None or item.node["action"] in {"output", "module_output", "result"}:
+        selected = self._selected_steps()
+        if not selected:
             return
-        copied = deepcopy(item.node)
-        index = next(i for i, node in enumerate(item.nodes) if node is item.node)
-        item.nodes.insert(index + 1, copied)
-        self._rebuild(copied)
+        if not self._can_copy_steps(selected):
+            return
+        self._step_clipboard = {'nodes': deepcopy([item.node for item in selected]), 'cut': False}
+        self.status_label.setText(f'已复制 {len(selected)} 个步骤；选择位置后粘贴。')
+        self._update_buttons()
 
-    def delete_action(self):
+    def _selected_steps(self):
+        selected = []
+        for item in self._items.values():
+            if not item.isSelected():
+                continue
+            ancestor = item.parent()
+            while ancestor is not None:
+                if hasattr(ancestor, 'node') and ancestor.isSelected():
+                    break
+                ancestor = ancestor.parent()
+            else:
+                selected.append(item)
+        return selected
+
+    def _can_copy_steps(self, selected):
+        if len({item.path.startswith('cleanup.') for item in selected}) > 1:
+            self.status_label.setText('测试步骤与结束清理请分别复制或剪切。')
+            return False
+        return True
+
+    def cut_action(self):
+        self._capture()
+        selected = self._selected_steps()
+        if not selected:
+            return
+        if not self._can_copy_steps(selected):
+            return
+        before = self._step_state()
+        self._step_clipboard = {'nodes': [item.node for item in selected], 'cut': True}
+        self.delete_action(record_undo=False)
+        self._remember_step_edit('剪切步骤', before)
+        self.status_label.setText(f'已剪切 {len(selected)} 个步骤；选择位置后粘贴。')
+
+    def paste_action(self):
+        if not self._step_clipboard:
+            return
         self._capture()
         item = self.tree.currentItem()
-        if getattr(item, "node", None) is None:
+        if hasattr(item, 'branch_nodes'):
+            nodes, index = item.branch_nodes, len(item.branch_nodes)
+        elif hasattr(item, 'node'):
+            nodes = item.nodes
+            index = next(i for i, node in enumerate(nodes) if node is item.node) + 1
+        else:
+            nodes, index = self._workflow['steps'], len(self._workflow['steps'])
+        clipboard = self._step_clipboard
+        payload = clipboard['nodes']
+        outputs = {'output', 'module_output', 'result'}
+        finals = [node for node in walk_steps(payload) if node['action'] in outputs]
+        if finals and (nodes is not self._workflow['steps'] or len(finals) != 1
+                or payload[-1] is not finals[0]
+                or any(node['action'] in outputs for node in walk_steps(self._workflow['steps']))):
+            self.status_label.setText('最终结果只能位于流程末尾，且只能保留一个；本次未粘贴。')
             return
+        if nodes is self._cleanup_nodes and any(node['action'] not in {'source_output', 'source_modulation', 'analyzer_spectrum'}
+                or node.get('enabled', False) is not False for node in payload):
+            self.status_label.setText('结束清理只允许关闭 RF、关闭调制和恢复频谱模式；本次未粘贴。')
+            return
+        ancestor = item.parent() if item is not None else None
+        in_loop = False
+        while ancestor is not None:
+            in_loop = in_loop or getattr(ancestor, 'node', {}).get('action') in LOOP_ACTIONS
+            ancestor = ancestor.parent()
+
+        def outside_break(entries, inside):
+            for entry in entries:
+                if entry['action'] == 'break' and not inside:
+                    return True
+                for key, _ in ACTIONS[entry['action']].branches:
+                    if outside_break(entry.get(key, []), inside or entry['action'] in LOOP_ACTIONS):
+                        return True
+            return False
+
+        if outside_break(payload, in_loop):
+            self.status_label.setText('退出循环只能粘贴到循环内部；本次未粘贴。')
+            return
+        if finals:
+            index = len(nodes)
+        elif nodes is self._workflow['steps'] and nodes and nodes[-1]['action'] in outputs:
+            index = min(index, len(nodes) - 1)
+        if clipboard['cut']:
+            pasted, initial = payload, {}
+        else:
+            try:
+                variables = self._initial_variables()
+                draft = {**self._workflow, 'inputs': self._input_definitions()}
+            except ConfigurationError as exc:
+                self.status_label.setText(str(exc))
+                return
+            pasted, initial = clone_steps(payload, draft, variables)
+        before = self._step_state()
+        nodes[index:index] = pasted
+        for key, value in initial.items():
+            self.add_variable(key, value)
+        if clipboard['cut']:
+            self._step_clipboard = None
+        self._rebuild(pasted[-1], selected_nodes=pasted)
+        self.status_label.setText(f'已粘贴 {len(pasted)} 个步骤；右侧编辑当前步骤。')
+        self._remember_step_edit('粘贴步骤', before)
+
+    def delete_action(self, *, record_undo=True):
+        self._capture()
+        selected = self._selected_steps()
+        if not selected:
+            return
+        before = self._step_state() if record_undo else None
+        item = selected[0]
         index = next(i for i, node in enumerate(item.nodes) if node is item.node)
-        item.nodes.pop(index)
-        self._rebuild()
+        nodes = item.nodes
+        for entry in reversed(selected):
+            position = next(i for i, node in enumerate(entry.nodes) if node is entry.node)
+            entry.nodes.pop(position)
+        nearby = nodes[min(index, len(nodes) - 1)] if nodes else nodes
+        self._rebuild(nearby)
+        if record_undo:
+            self._remember_step_edit('删除步骤', before)
 
     def move_action(self, direction):
+        selected = self._selected_steps()
+        if len(selected) != 1 or self.tree.currentItem() is not selected[0]:
+            return
         self._capture()
         item = self.tree.currentItem()
         if getattr(item, "node", None) is None:
@@ -703,8 +951,10 @@ class WorkflowEditorDialog(QDialog):
         index = next(i for i, node in enumerate(item.nodes) if node is item.node)
         target = index + direction
         if 0 <= target < len(item.nodes):
+            before = self._step_state()
             item.nodes[index], item.nodes[target] = item.nodes[target], item.nodes[index]
             self._rebuild(item.node)
+            self._remember_step_edit('移动步骤', before)
 
     def _initial_variables(self):
         variables = {}
@@ -720,7 +970,7 @@ class WorkflowEditorDialog(QDialog):
                 raise ConfigurationError(f"变量 {name} 的初始值格式错误") from exc
         return variables
 
-    def build_workflow(self):
+    def build_workflow(self, *, validate=True):
         self._capture()
         variables = self._initial_variables()
         workflow = deepcopy(self._workflow)
@@ -732,12 +982,15 @@ class WorkflowEditorDialog(QDialog):
         definitions = self._input_definitions()
         if definitions or "inputs" in workflow:
             workflow["inputs"] = definitions
-        validate_workflow(workflow)
+        if validate:
+            validate_workflow(workflow)
         return workflow
 
     def validate_flow(self):
+        self._validated_workflow = None
         try:
-            workflow = self.build_workflow()
+            workflow = self.build_workflow(validate=False)
+            run_with_progress(self, "正在校验流程，请稍候…", lambda: validate_workflow(workflow))
         except ConfigurationError as exc:
             self.status_label.setStyleSheet("color: #bd2525")
             self.status_label.setText(str(exc))
@@ -747,11 +1000,12 @@ class WorkflowEditorDialog(QDialog):
             return False
         self.status_label.setStyleSheet("color: #168047")
         self.status_label.setText(f"校验通过：{workflow['name']}；最大执行 {workflow['max_steps']} 步。")
+        self._validated_workflow = workflow
         return True
 
     def save_workflow(self):
         if self.validate_flow():
-            self.result_workflow = self.build_workflow()
+            self.result_workflow = self._validated_workflow
             self.accept()
 
     def publish_method(self):
@@ -761,7 +1015,9 @@ class WorkflowEditorDialog(QDialog):
             from autotesting.infrastructure.yaml_method_repository import TestMethodLibrary
             self.method_library = TestMethodLibrary()
         try:
-            self.saved_method = self.method_library.publish(self.build_workflow(), self.method_id)
+            workflow, method_id = self._validated_workflow, self.method_id
+            self.saved_method = run_with_progress(self, "正在保存到方法库，请稍候…",
+                lambda: self.method_library.publish(workflow, method_id))
             self.method_id = self.saved_method["id"]
             self.status_label.setText(f"已保存到方法库：{self.saved_method['name']} · v{self.saved_method['version']}；可在项目测试方法列表调用。")
         except (ConfigurationError, OSError) as exc:

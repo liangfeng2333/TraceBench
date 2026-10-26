@@ -4,7 +4,7 @@ from copy import deepcopy
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import yaml
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -27,6 +27,9 @@ from autotesting.application.workflow_schema import empty_workflow
 from autotesting.application.workflow_inputs import parse_input_form
 from autotesting.presentation.windows.workflow_editor_window import WorkflowEditorDialog
 from autotesting.presentation.windows.workflow_inputs_widget import WorkflowInputsWidget
+from autotesting.presentation.windows.combo_wheel_guard import ComboWheelGuard, ScrollSafeComboBox
+from autotesting.presentation.windows.list_edit_actions import ListEditActions, ListUndoHistory
+from autotesting.application.workflow_editing import remap_item_references
 from autotesting.application.workflow_modules import MODULES
 from autotesting.domain.models import (
     ConfigurationError, PowerControl, ProjectConfig, ProjectInfo, TestItem,
@@ -87,6 +90,7 @@ LIMIT_MODES = (
 )
 
 ITEM_OPTION_KEYS = {"DefaultSelected", "PauseOnFailure", "PowerOn", "PowerOff"}
+STRUCTURED_PARAMETER_KEYS = {"Workflow", "WorkflowInputs", "WorkflowMethod"}
 
 STEP_LABELS = {
     "testGainSteps": "增益",
@@ -149,9 +153,26 @@ class ConfigEditorDialog(QDialog):
         super().__init__(parent)
         self.ui = Ui_ConfigEditorDialog()
         self.ui.setupUi(self)
+        self._combo_wheel_guard = ComboWheelGuard(self)
         self._original = config
         self._on_save = on_save
         self._loading = False
+        self._item_clipboard = None
+        self._undo_history = ListUndoHistory(self._restore_item_state)
+        self.ui.itemList.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.ui.itemList.setToolTip('Ctrl / Shift 多选；右侧编辑当前项；Ctrl+C / Ctrl+V / Ctrl+X / Delete 操作选中项；Ctrl+Z 撤销列表操作')
+        self.cut_item_button = QPushButton('剪切', self)
+        self.paste_item_button = QPushButton('粘贴', self)
+        self.ui.itemButtonsLayout.addWidget(self.cut_item_button, 2, 0)
+        self.ui.itemButtonsLayout.addWidget(self.paste_item_button, 2, 1)
+        self.cut_item_button.clicked.connect(self.cut_item)
+        self.paste_item_button.clicked.connect(self.paste_item)
+        self.list_actions = ListEditActions(self.ui.itemList, self.copy_item, self.paste_item,
+            self.cut_item, self.delete_item, self.undo_item)
+        for button in (self.ui.addItemButton, self.ui.copyItemButton, self.ui.deleteItemButton,
+                self.ui.moveUpButton, self.ui.moveDownButton, self.cut_item_button, self.paste_item_button):
+            button.addAction(self.list_actions.actions['undo'])
+        self.ui.itemList.itemSelectionChanged.connect(self._update_list_actions)
         self.method_library = method_library or TestMethodLibrary()
         self._method_entries = {}
         self._forms: Dict[str, Dict[str, object]] = {}
@@ -213,6 +234,7 @@ class ConfigEditorDialog(QDialog):
             self.ui.itemList.setCurrentRow(0)
         else:
             self._show_form(None)
+        self._update_list_actions()
 
     def _insert_list_item(self, item_id: str, row: Optional[int] = None) -> None:
         label = self._forms[item_id]["name"]
@@ -281,11 +303,11 @@ class ConfigEditorDialog(QDialog):
             getattr(self.ui, f"{prefix}VoltageEdit").setText(str(control["Voltage"]))
         if form:
             step = str(form["step"])
-            reference = next((yaml.safe_load(value) for key, value in form["params"] if key == "WorkflowMethod"), None)
+            reference = next((self._parse_value(key, value) for key, value in form["params"] if key == "WorkflowMethod"), None)
             if step == "testWorkflowSteps" and reference:
                 method_key = self._method_key(reference)
                 if method_key not in self._method_entries:
-                    workflow = next((yaml.safe_load(value) for key, value in form["params"] if key == "Workflow"), None)
+                    workflow = next((self._parse_value(key, value) for key, value in form["params"] if key == "Workflow"), None)
                     self._method_entries[method_key] = {**reference, "workflow": workflow}
                     self.ui.stepCombo.addItem(f"{reference['name']} · v{reference['version']}（项目快照）", method_key)
                 step = method_key
@@ -297,12 +319,74 @@ class ConfigEditorDialog(QDialog):
         self.ui.parameterTable.setRowCount(0)
         if form:
             for key, value in form["params"]:
-                self._append_parameter(str(key), str(value))
+                self._append_parameter(str(key), value)
             self._sync_workflow_inputs()
         self.ui.editWorkflowButton.setVisible(bool(form) and form["step"] == "testWorkflowSteps")
         self._loading = False
+        self._update_list_actions()
 
-    def _append_parameter(self, key: str, value: str) -> None:
+    def _selected_items(self):
+        return sorted(self.ui.itemList.selectedItems(), key=self.ui.itemList.row)
+
+    def _update_list_actions(self):
+        if self._loading:
+            return
+        count = len(self.ui.itemList.selectedItems())
+        self.list_actions.refresh(count, self._item_clipboard, self._undo_history.label)
+        self.ui.copyItemButton.setEnabled(count > 0)
+        self.ui.deleteItemButton.setEnabled(count > 0)
+        self.cut_item_button.setEnabled(count > 0)
+        self.paste_item_button.setEnabled(bool(self._item_clipboard))
+        current = self.ui.itemList.currentItem()
+        single = count == 1 and current is not None and current.isSelected()
+        self.ui.moveUpButton.setEnabled(single and self.ui.itemList.currentRow() > 0)
+        self.ui.moveDownButton.setEnabled(single and self.ui.itemList.currentRow() < self.ui.itemList.count() - 1)
+        self.ui.itemsLabel.setText(f'测试项目（已选中 {count} 项；右侧编辑当前项）')
+
+    def _item_state(self):
+        current = self._selected_id()
+        if current is not None:
+            self._capture_form(current)
+        return {
+            # 保留表单对象，使撤销列表操作不会覆盖存留项目后来编辑的参数。
+            'forms': dict(self._forms),
+            'order': [str(self.ui.itemList.item(row).data(Qt.ItemDataRole.UserRole))
+                for row in range(self.ui.itemList.count())],
+            'current': current,
+            'selected': {str(item.data(Qt.ItemDataRole.UserRole)) for item in self.ui.itemList.selectedItems()},
+            'scroll': self.ui.itemList.verticalScrollBar().value(),
+            'clipboard': self._item_clipboard,
+        }
+
+    def _remember_item_edit(self, label, state):
+        state['clipboard_after'] = self._item_clipboard
+        self._undo_history.record(label, state)
+        self._update_list_actions()
+
+    def _restore_item_state(self, state):
+        current = self._selected_id()
+        if current is not None:
+            self._capture_form(current)
+        self._loading = True
+        self.ui.itemList.clear()
+        self._forms = dict(state['forms'])
+        for key in state['order']:
+            self._insert_list_item(key)
+        row = state['order'].index(state['current']) if state['current'] is not None else -1
+        self.ui.itemList.setCurrentRow(row, QItemSelectionModel.SelectionFlag.NoUpdate)
+        for index, key in enumerate(state['order']):
+            self.ui.itemList.item(index).setSelected(key in state['selected'])
+        if self._item_clipboard is state['clipboard_after']:
+            self._item_clipboard = state['clipboard']
+        self._loading = False
+        self._show_form(state['current'])
+        self.ui.itemList.verticalScrollBar().setValue(state['scroll'])
+
+    def undo_item(self):
+        self._undo_history.undo()
+        self._update_list_actions()
+
+    def _append_parameter(self, key: str, value: object) -> None:
         row = self.ui.parameterTable.rowCount()
         self.ui.parameterTable.insertRow(row)
         name, unit = PARAMETER_INFO.get(key, (key, ""))
@@ -315,22 +399,22 @@ class ConfigEditorDialog(QDialog):
         self.ui.parameterTable.setItem(row, 0, name_item)
         if key == "Workflow":
             button = QPushButton(self.ui.parameterTable)
-            button.workflow = yaml.safe_load(value) if value.strip() else empty_workflow()
+            button.workflow = self._parse_value(key, value) if value else empty_workflow()
             self._update_workflow_button(button)
             button.clicked.connect(lambda _checked=False, target=button: self.edit_workflow(target))
             self.ui.parameterTable.setCellWidget(row, 1, button)
         elif key == "WorkflowInputs":
-            widget = WorkflowInputsWidget(yaml.safe_load(value) if value.strip() else {}, self.ui.parameterTable,
+            widget = WorkflowInputsWidget(self._parse_value(key, value) if value else {}, self.ui.parameterTable,
                 references=[(key,form.get("name",key)) for key,form in self._forms.items() if key!=self._selected_id()])
             widget.layout_changed.connect(lambda target=widget: self._resize_inputs_row(target))
             self.ui.parameterTable.setCellWidget(row, 1, widget)
         elif key == "WorkflowMethod":
-            reference = yaml.safe_load(value)
+            reference = self._parse_value(key, value)
             widget = QLabel(f"{reference['name']} · v{reference['version']}")
             widget.method_reference = reference
             self.ui.parameterTable.setCellWidget(row, 1, widget)
         elif key == "InstrumentInitialization":
-            combo = QComboBox()
+            combo = ScrollSafeComboBox()
             combo.addItem("自动复用已知状态", "auto")
             combo.addItem("每次强制初始化", "always")
             combo.setCurrentIndex(combo.findData(value.strip() or "auto"))
@@ -349,7 +433,7 @@ class ConfigEditorDialog(QDialog):
             selector = PowerChannelSelector(channels or [], self.ui.parameterTable)
             self.ui.parameterTable.setCellWidget(row, 1, selector)
         elif key in {"LimitMode", "PowerStatistic"}:
-            combo = QComboBox(self.ui.parameterTable)
+            combo = ScrollSafeComboBox(self.ui.parameterTable)
             for label, mode in (LIMIT_MODES if key == "LimitMode" else POWER_STATISTICS):
                 combo.addItem(label, mode)
             default_mode = "maximum" if key == "PowerStatistic" or self.ui.stepCombo.currentData() in {
@@ -368,14 +452,14 @@ class ConfigEditorDialog(QDialog):
             self.ui.parameterTable.setItem(row, 1, QTableWidgetItem(value))
         self.ui.parameterTable.setItem(row, 2, unit_item)
 
-    def _parameter_value(self, row: int) -> str:
+    def _parameter_value(self, row: int) -> object:
         widget = self.ui.parameterTable.cellWidget(row, 1)
         if hasattr(widget, "method_reference"):
-            return yaml.safe_dump(widget.method_reference, allow_unicode=True)
+            return deepcopy(widget.method_reference)
         if isinstance(widget, QPushButton) and hasattr(widget, "workflow"):
-            return yaml.safe_dump(widget.workflow, allow_unicode=True, default_flow_style=True, width=4096)
+            return deepcopy(widget.workflow)
         if isinstance(widget, WorkflowInputsWidget):
-            return yaml.safe_dump(widget.raw_overrides(), allow_unicode=True, default_flow_style=True, width=4096)
+            return widget.raw_overrides()
         if isinstance(widget, QComboBox):
             return str(widget.currentData())
         if isinstance(widget, PowerChannelSelector):
@@ -427,7 +511,7 @@ class ConfigEditorDialog(QDialog):
             self._loading = True
             self._reload_methods()
             if reference:
-                self._append_parameter("WorkflowMethod", yaml.safe_dump(reference, allow_unicode=True))
+                self._append_parameter("WorkflowMethod", reference)
             index = self.ui.stepCombo.findData(self._method_key(reference) if reference else "testWorkflowSteps")
             self.ui.stepCombo.setCurrentIndex(index)
             self._loading = False
@@ -455,8 +539,8 @@ class ConfigEditorDialog(QDialog):
         for key, value in retained:
             self._append_parameter(key, value)
         self._append_parameter("Workflow", self._format_value("Workflow", entry["workflow"]))
-        self._append_parameter("WorkflowMethod", yaml.safe_dump(self.method_library.reference(entry), allow_unicode=True))
-        self._append_parameter("WorkflowInputs", yaml.safe_dump(old_inputs, allow_unicode=True))
+        self._append_parameter("WorkflowMethod", self.method_library.reference(entry))
+        self._append_parameter("WorkflowInputs", old_inputs)
         self._sync_workflow_inputs(prune=True)
         self.ui.editWorkflowButton.setVisible(True)
 
@@ -480,12 +564,14 @@ class ConfigEditorDialog(QDialog):
         if input_row is not None:
             widget = self.ui.parameterTable.cellWidget(input_row, 1)
             widget.set_workflow(workflow, prune=prune)
-            self.ui.parameterTable.setRowHeight(input_row, max(38, widget.sizeHint().height() + 8))
+            self._resize_inputs_row(widget)
 
     def _resize_inputs_row(self, widget):
         for row in range(self.ui.parameterTable.rowCount()):
             if self.ui.parameterTable.cellWidget(row, 1) is widget:
-                self.ui.parameterTable.setRowHeight(row, max(38, widget.sizeHint().height() + 8))
+                height = max(38, widget.sizeHint().height() + 8)
+                if self.ui.parameterTable.rowHeight(row) != height:
+                    self.ui.parameterTable.setRowHeight(row, height)
                 break
 
     def _ensure_interval_target(self, _index: int) -> None:
@@ -529,7 +615,8 @@ class ConfigEditorDialog(QDialog):
             # 新增项从射频方法切换到功耗时，移除尚未填写的旧参数。
             for row in range(self.ui.parameterTable.rowCount() - 1, -1, -1):
                 key = self.ui.parameterTable.item(row, 0).data(Qt.ItemDataRole.UserRole)
-                if key not in NEW_ITEM_PARAMETERS[step] and not self._parameter_value(row).strip():
+                value = self._parameter_value(row)
+                if key not in NEW_ITEM_PARAMETERS[step] and isinstance(value, str) and not value.strip():
                     self.ui.parameterTable.removeRow(row)
         present = {
             str(self.ui.parameterTable.item(row, 0).data(Qt.ItemDataRole.UserRole))
@@ -553,6 +640,7 @@ class ConfigEditorDialog(QDialog):
         item_id = self._ask_id("新增测试项")
         if item_id is None:
             return
+        before = self._item_state()
         selected = self.ui.stepCombo.currentData()
         entry = self._method_entries.get(selected)
         step = "testWorkflowSteps" if entry else str(selected or "testGainSteps")
@@ -570,38 +658,123 @@ class ConfigEditorDialog(QDialog):
         self.ui.itemList.setCurrentRow(self.ui.itemList.count() - 1)
         if entry:
             self.ui.stepCombo.setCurrentIndex(self.ui.stepCombo.findData(self._method_key(entry)))
+        self._remember_item_edit('新增测试项', before)
 
     def copy_item(self) -> None:
-        selected = self._selected_id()
-        if selected is None:
+        selected = self._selected_items()
+        if not selected:
             return
-        item_id = self._ask_id("复制测试项")
-        if item_id is None:
-            return
-        self._capture_form(selected)
-        self._forms[item_id] = deepcopy(self._forms[selected])
-        self._forms[item_id]["name"] = f"{self._forms[selected]['name']} 副本"
-        row = self.ui.itemList.currentRow() + 1
-        self._insert_list_item(item_id, row)
-        self.ui.itemList.setCurrentRow(row)
+        current = self._selected_id()
+        if current is not None:
+            self._capture_form(current)
+        entries = [(str(item.data(Qt.ItemDataRole.UserRole)), deepcopy(self._forms[str(item.data(Qt.ItemDataRole.UserRole))]))
+            for item in selected]
+        names = [form['name'] for form in self._forms.values()]
+        aliases = {form['name']: key for key, form in entries if names.count(form['name']) == 1
+            and form['name'] not in self._forms}
+        self._item_clipboard = {'entries': entries, 'cut': False, 'aliases': aliases}
+        self._update_list_actions()
 
-    def delete_item(self) -> None:
-        selected = self._selected_id()
-        if selected is None:
+    def cut_item(self):
+        if not self._selected_items():
             return
-        row = self.ui.itemList.currentRow()
+        before = self._item_state()
+        self.copy_item()
+        self._item_clipboard['cut'] = True
+        self.delete_item(record_undo=False)
+        self._remember_item_edit('剪切测试项', before)
+
+    def paste_item(self):
+        if not self._item_clipboard:
+            return
+        current = self._selected_id()
+        if current is not None:
+            self._capture_form(current)
+        clipboard = self._item_clipboard
+        reserved = set(self._forms)
+        replacements = {}
+        for old, _ in clipboard['entries']:
+            new = old
+            if not clipboard['cut'] or new in reserved:
+                new = old + '_copy'
+                index = 2
+                while new in reserved:
+                    new = old + '_copy' + str(index)
+                    index += 1
+            reserved.add(new)
+            replacements[old] = new
+        replacements.update({name: replacements[key] for name, key in clipboard['aliases'].items()
+            if replacements[key] != key})
+        added = []
+        # 先准备完整副本，参数错误不会留下半批粘贴结果。
+        for old, original in clipboard['entries']:
+            form = deepcopy(original)
+            new = replacements[old]
+            if new != old:
+                form['name'] = str(form['name']) + ' 副本'
+            params = dict(form['params'])
+            for key in ('CalcItem', 'Workflow', 'WorkflowInputs'):
+                if key in params:
+                    parsed = self._parse_value(key, params[key])
+                    params[key] = self._format_value(key, remap_item_references(parsed, replacements))
+            if 'CalcItem' in params:
+                refs = self._parse_value('CalcItem', params['CalcItem'])
+                params['CalcItem'] = self._format_value('CalcItem', [replacements.get(ref, ref) for ref in refs])
+            original_workflow = self._parse_value('Workflow', dict(original['params']).get('Workflow', {}))
+            workflow = params.get('Workflow', {})
+            if 'WorkflowInputs' in params:
+                for spec in workflow.get('inputs', []):
+                    if spec['type'] == 'references' and isinstance(params['WorkflowInputs'].get(spec['name']), list):
+                        params['WorkflowInputs'][spec['name']] = [replacements.get(ref, ref)
+                            for ref in params['WorkflowInputs'][spec['name']]]
+            if workflow != original_workflow:
+                params.pop('WorkflowMethod', None)
+            form['params'] = list(params.items())
+            added.append((new, form))
+        row = self.ui.itemList.currentRow() + 1 if current else self.ui.itemList.count()
+        before = self._item_state()
         self._loading = True
-        self.ui.itemList.takeItem(row)
-        del self._forms[selected]
+        for offset, (key, form) in enumerate(added):
+            self._forms[key] = form
+            self._insert_list_item(key, row + offset)
+        self.ui.itemList.clearSelection()
+        self.ui.itemList.setCurrentRow(row + len(added) - 1, QItemSelectionModel.SelectionFlag.NoUpdate)
+        for offset in range(len(added)):
+            self.ui.itemList.item(row + offset).setSelected(True)
+        if clipboard['cut']:
+            self._item_clipboard = None
         self._loading = False
-        self.ui.itemList.setCurrentRow(min(row, self.ui.itemList.count() - 1))
         self._show_form(self._selected_id())
+        self._remember_item_edit('粘贴测试项', before)
+
+    def delete_item(self, *, record_undo=True) -> None:
+        selected = self._selected_items()
+        if not selected:
+            return
+        before = self._item_state() if record_undo else None
+        current = self._selected_id()
+        if current is not None:
+            self._capture_form(current)
+        row = self.ui.itemList.row(selected[0])
+        self._loading = True
+        for item in reversed(selected):
+            self.ui.itemList.takeItem(self.ui.itemList.row(item))
+            del self._forms[str(item.data(Qt.ItemDataRole.UserRole))]
+        self.ui.itemList.setCurrentRow(min(row, self.ui.itemList.count() - 1))
+        self._loading = False
+        self._show_form(self._selected_id())
+        if record_undo:
+            self._remember_item_edit('删除测试项', before)
 
     def move_item(self, direction: int) -> None:
+        selected_items = self._selected_items()
+        if len(selected_items) != 1 or self.ui.itemList.currentItem() is not selected_items[0]:
+            return
         row = self.ui.itemList.currentRow()
         target = row + direction
         if not 0 <= target < self.ui.itemList.count():
             return
+        before = self._item_state()
         selected = self._selected_id()
         self._capture_form(selected)
         self._loading = True
@@ -610,6 +783,7 @@ class ConfigEditorDialog(QDialog):
         self.ui.itemList.setCurrentRow(target)
         self._loading = False
         self._show_form(selected)
+        self._remember_item_edit('移动测试项', before)
 
     def add_parameter(self) -> None:
         if self._selected_id() is None:
@@ -644,7 +818,9 @@ class ConfigEditorDialog(QDialog):
             self.ui.parameterTable.removeRow(row)
 
     @staticmethod
-    def _format_value(key: str, value: object) -> str:
+    def _format_value(key: str, value: object) -> object:
+        if key in STRUCTURED_PARAMETER_KEYS:
+            return deepcopy(value)
         if key in SERIAL_COMMAND_KEYS:
             return "\n".join(command.hex(" ").upper() for command in parse_serial_commands(value))
         if isinstance(value, list) and key in {"CalcItem", "PNOffsetsHz", "idealValue", "LowerLimit", "UpperLimit"} and not any(isinstance(member, (list, dict)) for member in value):
@@ -654,7 +830,9 @@ class ConfigEditorDialog(QDialog):
         return str(value) if value is not None else ""
 
     @staticmethod
-    def _parse_value(key: str, text: str) -> object:
+    def _parse_value(key: str, text: object) -> object:
+        if key in STRUCTURED_PARAMETER_KEYS and not isinstance(text, str):
+            return deepcopy(text)
         if key in SERIAL_COMMAND_KEYS:
             return [command.hex(" ").upper() for command in parse_serial_commands(text)]
         value = text.strip()
@@ -683,7 +861,7 @@ class ConfigEditorDialog(QDialog):
             parameters: Dict[str, object] = {"name": name, "steps": str(form["step"])}
             for key, value in form["params"]:
                 try:
-                    parameters[str(key)] = self._parse_value(str(key), str(value))
+                    parameters[str(key)] = self._parse_value(str(key), value)
                 except yaml.YAMLError as exc:
                     raise ConfigurationError(f"测试项 {item_id} 的参数 {key} 格式不正确: {exc}") from exc
             if parameters["steps"] == "testWorkflowSteps" and "WorkflowInputs" in parameters:

@@ -2,6 +2,7 @@
 
 import os
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -70,10 +71,23 @@ class WorkflowEditorTest(unittest.TestCase):
         self.assertEqual("3", saved["steps"][0]["then"][0]["expression"])
         self.assertEqual("7", saved["steps"][0]["else"][0]["expression"])
 
+    def test_save_validates_one_snapshot_and_keeps_latest_edits(self):
+        from autotesting.application.workflow_test_step import validate_workflow
+        dialog = self.editor(flow([action('result', expression='1')]))
+        self.assertTrue(dialog.validate_flow())
+        dialog._fields['expression'].setText('42')
+        with patch('autotesting.presentation.windows.workflow_editor_window.validate_workflow',
+                wraps=validate_workflow) as validate:
+            dialog.save_workflow()
+        self.assertEqual(1, validate.call_count)
+        self.assertEqual('42', dialog.result_workflow['steps'][0]['expression'])
+        self.assertEqual(QDialog.DialogCode.Accepted, dialog.result())
+
     def test_copy_move_and_delete_preserve_complete_subtrees_without_mutating_original(self):
         original = flow([action("repeat", body=[action("set", target="value", expression="3")]), action("output")])
         dialog = self.editor(original)
         dialog.copy_action()
+        dialog.paste_action()
         dialog.tree.setCurrentItem(dialog._items["2.body.1"])
         dialog._fields["expression"].setText("7")
         dialog.tree.setCurrentItem(dialog._items["2"])
@@ -94,6 +108,47 @@ class WorkflowEditorTest(unittest.TestCase):
         self.assertEqual("1.body.1", dialog.tree.currentItem().path)
         dialog._fields["expression"].setText("1")
         self.assertTrue(dialog.validate_flow())
+
+    def test_delete_preserves_nested_branches_and_selects_nearby_step(self):
+        dialog = self.editor(flow([
+            action('group', body=[action('repeat', body=[action('if', condition='True',
+                then=[action('wait'), action('wait')], **{'else': [action('wait')]})])]),
+            action('group', body=[action('wait')]), action('result')]))
+        for path in ('1', '1.body.1', '1.body.1.body.1'):
+            dialog._items[path].setExpanded(True)
+            dialog._items[path].child(0).setExpanded(True)
+        dialog._items['1.body.1.body.1'].child(1).setExpanded(False)
+        dialog._items['2'].setExpanded(False)
+        cleanup = dialog.tree.topLevelItem(dialog.tree.topLevelItemCount() - 1)
+        cleanup.setExpanded(True)
+        dialog.tree.setCurrentItem(dialog._items['1.body.1.body.1.then.1'])
+        dialog.delete_action()
+        self.assertEqual('1.body.1.body.1.then.1', dialog.tree.currentItem().path)
+        for path in ('1', '1.body.1', '1.body.1.body.1'):
+            self.assertTrue(dialog._items[path].isExpanded())
+            self.assertTrue(dialog._items[path].child(0).isExpanded())
+        self.assertFalse(dialog._items['1.body.1.body.1'].child(1).isExpanded())
+        self.assertFalse(dialog._items['2'].isExpanded())
+        self.assertTrue(dialog.tree.topLevelItem(dialog.tree.topLevelItemCount() - 1).isExpanded())
+        # 删除分支的最后一个步骤后仍停留在该分支，便于继续添加步骤。
+        dialog.delete_action()
+        self.assertEqual('1.body.1.body.1.then', dialog.tree.currentItem().path)
+        self.assertTrue(dialog.tree.currentItem().isExpanded())
+
+    def test_move_keeps_expansion_states_attached_to_nodes_after_paths_change(self):
+        dialog = self.editor(flow([
+            action('group', body=[action('repeat', body=[action('wait')])]),
+            action('repeat', body=[action('wait')]), action('result')]))
+        dialog._items['1'].setExpanded(True)
+        dialog._items['1'].child(0).setExpanded(True)
+        dialog._items['1.body.1'].setExpanded(False)
+        dialog._items['2'].setExpanded(False)
+        dialog.tree.setCurrentItem(dialog._items['1'])
+        dialog.move_action(1)
+        self.assertFalse(dialog._items['1'].isExpanded())
+        self.assertTrue(dialog._items['2'].isExpanded())
+        self.assertTrue(dialog._items['2'].child(0).isExpanded())
+        self.assertFalse(dialog._items['2.body.1'].isExpanded())
 
     def test_missing_output_and_duplicate_initial_variables_cannot_save(self):
         dialog = self.editor()

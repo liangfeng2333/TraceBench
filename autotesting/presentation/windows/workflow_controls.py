@@ -9,11 +9,12 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
     QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QSizePolicy)
 
-from autotesting.application.workflow_expressions import Expression, ValueType, value_type
+from autotesting.application.workflow_expressions import Expression, TYPE_LABELS, ValueType, value_type
 from autotesting.application.workflow_inputs import parse_input_text,validate_input_value
 from autotesting.application.workflow_schema import CATEGORIES, search_actions
 from autotesting.domain.models import ConfigurationError
 from autotesting.presentation.windows.workflow_expression_edit import ExpressionEdit
+from autotesting.presentation.windows.combo_wheel_guard import ScrollSafeComboBox
 
 
 class ActionPicker(QDialog):
@@ -92,18 +93,18 @@ class ValueEditor(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
-        self.mode = QComboBox()
+        self.mode = ScrollSafeComboBox()
         self.mode.setMaximumWidth(100)
         for title, key in (("固定值", "fixed"), ("流程参数", "input"), ("步骤结果", "result"), ("公式", "formula")):
             self.mode.addItem(title, key)
         row.addWidget(self.mode)
         self.stack = QStackedWidget()
-        self.fixed = QComboBox() if choices else QCheckBox("开启") if expected == "boolean" else QLineEdit()
+        self.fixed = ScrollSafeComboBox() if choices else QCheckBox("开启") if expected == "boolean" else QLineEdit()
         self.fixed.setMinimumHeight(28)
         if choices:
             for title, key in choices:
                 self.fixed.addItem(title, key)
-        self.reference = QComboBox()
+        self.reference = ScrollSafeComboBox()
         self.reference.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.reference.setMinimumContentsLength(10)
         self.reference.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed)
@@ -116,7 +117,7 @@ class ValueEditor(QWidget):
         self.stack.addWidget(self.reference)
         self.stack.addWidget(self.formula)
         row.addWidget(self.stack, 1)
-        self.unit = QComboBox()
+        self.unit = ScrollSafeComboBox()
         if unit in {"Hz", "kHz", "MHz", "GHz"}:
             for name in ("Hz", "kHz", "MHz", "GHz"):
                 self.unit.addItem(name)
@@ -130,7 +131,7 @@ class ValueEditor(QWidget):
         self.feedback = QLabel()
         self.feedback.setWordWrap(True)
         layout.addWidget(self.feedback)
-        self.insert = QComboBox()
+        self.insert = ScrollSafeComboBox()
         self.insert.setMinimumHeight(28)
         self.insert.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed)
         self.insert.addItem("插入参数 / 结果…", None)
@@ -161,6 +162,9 @@ class ValueEditor(QWidget):
             self.reference.addItem(self.labels.get(key, key), key)
         if previous is not None:
             self.reference.setCurrentIndex(self.reference.findData(previous))
+        source = "流程参数" if mode == "input" else "步骤结果"
+        self.reference.setPlaceholderText(f"没有类型匹配的{source}")
+        self.reference.setEnabled(self.reference.count() > 0)
         self.reference.blockSignals(False)
         self.stack.setCurrentIndex(0 if mode == "fixed" else 2 if mode == "formula" else 1)
         self.insert.setVisible(mode == "formula")
@@ -234,6 +238,10 @@ class ValueEditor(QWidget):
 
     def validate_value(self):
         try:
+            if self.mode.currentData() in {"input", "result"} and not self.reference.count():
+                source = "流程参数" if self.mode.currentData() == "input" else "步骤结果"
+                kind = TYPE_LABELS[self.expected] + "类型" if self.expected else "类型匹配的"
+                raise ConfigurationError(f"当前没有可用的{kind}{source}，请改用固定值或先定义匹配的{source}。")
             if self.mode.currentData() == "fixed" and (self.expected == "text" or self.choices):
                 self.feedback.clear()
                 self.feedback.setVisible(False)
@@ -253,7 +261,7 @@ class MeasurementNameEditor(QWidget):
     def __init__(self,value,parent=None):
         super().__init__(parent);self.automatic=value if '{' in value else ''
         layout=QHBoxLayout(self);layout.setContentsMargins(0,0,0,0)
-        self.mode=QComboBox();self.mode.addItems(['自动生成名称','自定义名称'])
+        self.mode=ScrollSafeComboBox();self.mode.addItems(['自动生成名称','自定义名称'])
         self.edit=QLineEdit(value if '{' not in value else '')
         self.hint=QLabel('根据流程或当前测量点生成')
         layout.addWidget(self.mode);layout.addWidget(self.edit,1);layout.addWidget(self.hint,1)
@@ -274,9 +282,9 @@ class ConditionEditor(QWidget):
         self.rows = []
         self.original=expression;self.dirty=False
         layout = QVBoxLayout(self); layout.setContentsMargins(0,0,0,0)
-        self.mode = QComboBox(); self.mode.addItems(["条件表单", "高级公式"]);layout.addWidget(self.mode)
+        self.mode = ScrollSafeComboBox(); self.mode.addItems(["条件表单", "高级公式"]);layout.addWidget(self.mode)
         self.form = QWidget(); self.form_layout = QVBoxLayout(self.form);self.form_layout.setContentsMargins(0,0,0,0)
-        self.join = QComboBox(); self.join.addItem("同时满足全部条件", "and");self.join.addItem("满足任一条件", "or")
+        self.join = ScrollSafeComboBox(); self.join.addItem("同时满足全部条件", "and");self.join.addItem("满足任一条件", "or")
         self.form_layout.addWidget(self.join)
         add = QPushButton("添加条件"); add.clicked.connect(lambda: self.add_row("0", ">=", "0"));self.form_layout.addWidget(add)
         layout.addWidget(self.form)
@@ -293,7 +301,7 @@ class ConditionEditor(QWidget):
         pane=QWidget(); row=QVBoxLayout(pane);row.setContentsMargins(0,0,0,0)
         lhs=ValueEditor(left,self.symbols,self.labels,self.inputs,expected=None)
         rhs=ValueEditor(right,self.symbols,self.labels,self.inputs)
-        combo=QComboBox()
+        combo=ScrollSafeComboBox()
         for label,value in self.OPERATORS: combo.addItem(label,value)
         combo.setCurrentIndex(combo.findData(op))
         remove=QPushButton("删除")
@@ -351,7 +359,11 @@ class RuleEditor(QWidget):
         upper=mapping.get("maximum",mapping.get("UpperLimit",mapping.get("idealValue",0)))
         self.lower=ValueEditor(lower,symbols,labels,inputs,storage="binding")
         self.upper=ValueEditor(upper,symbols,labels,inputs,storage="binding")
-        layout.addRow("判定方式",self.mode);layout.addRow("下限",self.lower);layout.addRow("上限",self.upper)
+        layout.addRow("判定方式",self.mode)
+        hint=QLabel("判定方式引用文本值（none / minimum / maximum / inside / outside）；数值门限请在下限或上限中选择。")
+        hint.setWordWrap(True)
+        layout.addRow(hint)
+        layout.addRow("下限",self.lower);layout.addRow("上限",self.upper)
         self.form=layout
         layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         for editor in (self.mode,self.lower,self.upper): editor.changed.connect(self.change)
@@ -475,14 +487,14 @@ class TableEditor(QWidget):
         for col,spec in enumerate(self.spec['columns']):
             value=values.get(spec['name'],spec.get('default',''))
             if spec.get('choices'):
-                editor=QComboBox()
+                editor=ScrollSafeComboBox()
                 for choice in spec['choices']:editor.addItem(choice['label'],choice['value'])
                 index=editor.findData(value)
                 if index<0:editor.addItem(f"无效值：{value}",value);index=editor.count()-1
                 editor.setCurrentIndex(index);self.table.setCellWidget(row,col,editor)
                 editor.currentIndexChanged.connect(lambda *_:(self.update_thresholds(),self.changed.emit()))
             elif spec['type']=='boolean':
-                editor=QComboBox();editor.addItem('使用公共参数',None);editor.addItem('开启',True);editor.addItem('关闭',False)
+                editor=ScrollSafeComboBox();editor.addItem('使用公共参数',None);editor.addItem('开启',True);editor.addItem('关闭',False)
                 editor.setCurrentIndex(editor.findData(value) if type(value) is bool else 0);self.table.setCellWidget(row,col,editor)
                 editor.currentIndexChanged.connect(lambda *_:self.changed.emit())
             else:
@@ -560,7 +572,7 @@ class TableDefinitionEditor(QWidget):
         column=deepcopy(column) or {'name':'field_'+uuid4().hex[:8],'label':'新列','type':'number','default':0}
         self.definitions.append(column);row=self.table.rowCount();self.table.insertRow(row)
         self.table.setItem(row,0,QTableWidgetItem(column.get('label',column['name'])))
-        kind=QComboBox()
+        kind=ScrollSafeComboBox()
         for label,key in [('数值','number'),('文本','text'),('开关','boolean')]:kind.addItem(label,key)
         kind.setCurrentIndex(kind.findData(column['type']));self.table.setCellWidget(row,1,kind)
         self.table.setCellWidget(row,2,ValueEditor(column.get('default',0),self.symbols,self.labels,self.inputs,expected=column['type'],storage='binding'))
@@ -584,7 +596,7 @@ class DependencyEditor(QWidget):
     def __init__(self,mapping,symbols,labels,inputs,references=(),power=False,parent=None):
         super().__init__(parent);self.power=power
         layout=QFormLayout(self);layout.setContentsMargins(0,0,0,0)
-        self.source=QComboBox();self.source.addItem('勾选测试项','fixed')
+        self.source=ScrollSafeComboBox();self.source.addItem('勾选测试项','fixed')
         for key in inputs:
             if key in symbols and symbols[key].kind in {'references','list'}:self.source.addItem('使用参数：'+labels.get(key,key),key)
         value=mapping.get('CalcItem',[])
@@ -602,7 +614,7 @@ class DependencyEditor(QWidget):
         layout.addRow('依赖测试项',self.items)
         self.source.currentIndexChanged.connect(lambda *_:self.items.setVisible(self.source.currentData()=='fixed'))
         self.items.setVisible(self.source.currentData()=='fixed')
-        self.channel_source=QComboBox();self.channel_source.addItem('勾选通道','fixed')
+        self.channel_source=ScrollSafeComboBox();self.channel_source.addItem('勾选通道','fixed')
         for key in inputs:
             if key in symbols and symbols[key].kind=='list':self.channel_source.addItem('使用参数：'+labels.get(key,key),key)
         channels=mapping.get('PowerChannels',[1])

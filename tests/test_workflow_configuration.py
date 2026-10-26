@@ -72,6 +72,44 @@ class WorkflowConfigurationTest(unittest.TestCase):
         boolean.rows[0][2].setCurrentIndex(boolean.rows[0][2].findData('is_false'))
         self.assertTrue(Expression(boolean.text(),{'enabled':ValueType('boolean')}).evaluate({'enabled':False}))
 
+    def test_numeric_result_rule_explains_empty_modes_and_binds_numeric_threshold(self):
+        w=flow([action('result',expression='finP1dB',unit='dBm')],{'finP1dB':28},
+            inputs=[{'name':'idealValue','label':'预期值','type':'number','default':26}])
+        editor=WorkflowEditorDialog(w);self.addCleanup(editor.close)
+        editor.tree.setCurrentItem(editor._items['1'])
+        rule=editor._fields['parameters']
+        for mode,label in (('input','流程参数'),('result','步骤结果')):
+            rule.mode.mode.setCurrentIndex(rule.mode.mode.findData(mode))
+            self.assertEqual(0,rule.mode.reference.count())
+            self.assertFalse(rule.mode.reference.isEnabled())
+            self.assertIn(label,rule.mode.reference.placeholderText())
+            self.assertIn('文本类型'+label,rule.mode.feedback.text())
+        rule.mode.mode.setCurrentIndex(0)
+        rule.mode.fixed.setCurrentIndex(rule.mode.fixed.findData('minimum'))
+        rule.lower.setValue('${idealValue}')
+        saved=editor.build_workflow()
+        self.assertEqual('${idealValue}',saved['steps'][0]['parameters']['minimum'])
+        validate_workflow(saved)
+        self.assertTrue(self.run_flow(saved).passed)
+        self.assertFalse(self.run_flow(saved,{'idealValue':30}).passed)
+
+    def test_rule_mode_accepts_text_sources_and_clears_empty_source_feedback(self):
+        from autotesting.application.workflow_modules import resolve_parameters
+        from autotesting.application.workflow_primitives import bounds
+        symbols={'limitMode':ValueType('text'),'point_mode':ValueType('text'),'threshold':ValueType('number')}
+        rule=RuleEditor({},symbols,{'limitMode':'判定规则','point_mode':'当前测量点判定方式'},
+            {'limitMode','threshold'})
+        self.addCleanup(rule.close)
+        for name,label in (('limitMode','判定规则'),('point_mode','当前测量点判定方式')):
+            rule.mode.setValue('${'+name+'}')
+            self.assertTrue(rule.mode.reference.isEnabled())
+            self.assertEqual([name],[rule.mode.reference.itemData(i) for i in range(rule.mode.reference.count())])
+            self.assertEqual(label,rule.mode.reference.currentText())
+            self.assertEqual('',rule.mode.feedback.text())
+            self.assertEqual('${'+name+'}',rule.value()['mode'])
+            resolved=resolve_parameters(rule.value(),{name:'minimum'})
+            self.assertEqual(('minimum',0, None),bounds(resolved))
+
     def test_table_editor_pastes_typed_rows_and_keeps_inherited_gain_values(self):
         w=module_template('testGainSteps');spec=next(s for s in w['inputs'] if s['name']=='GainPoints')
         editor=TableEditor(spec,[]);self.addCleanup(editor.close)

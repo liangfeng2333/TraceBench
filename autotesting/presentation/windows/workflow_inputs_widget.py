@@ -3,12 +3,13 @@
 from copy import deepcopy
 
 import yaml
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLineEdit, QToolButton, QWidget, QListWidget, QListWidgetItem, QVBoxLayout
 
 from autotesting.application.workflow_inputs import input_specs, parse_input_text
 from autotesting.domain.models import ConfigurationError
 from autotesting.presentation.windows.workflow_controls import TableEditor
+from autotesting.presentation.windows.combo_wheel_guard import ScrollSafeComboBox
 
 
 class ChannelsInput(QWidget):
@@ -116,7 +117,7 @@ class WorkflowInputsWidget(QWidget):
                 editor = TableEditor(spec, value if isinstance(value, list) else [])
                 editor.changed.connect(self.layout_changed.emit)
             elif spec.get("choices"):
-                editor = QComboBox()
+                editor = ScrollSafeComboBox()
                 for choice in spec["choices"]:
                     editor.addItem(choice["label"], choice["value"])
                 index = editor.findData(value)
@@ -158,6 +159,16 @@ class WorkflowInputsWidget(QWidget):
             self.advanced_pane.setVisible(self._expanded)
         else:
             self.advanced_pane.deleteLater()
+        self.form.invalidate()
+        self.updateGeometry()
+        self.layout_changed.emit()
+
+    def event(self, event):
+        result = super().event(event)
+        if event.type() == QEvent.Type.LayoutRequest:
+            # 已显示的表格中新增控件要等布局完成后，才能得到完整表单高度。
+            self.layout_changed.emit()
+        return result
 
     def _toggle_advanced(self, expanded):
         self._expanded = expanded

@@ -34,6 +34,7 @@ from autotesting.domain.test_results import TestResult, TestStatus
 from autotesting.presentation.generated.main_window_ui import Ui_MainWindow as MainWindowUi
 from autotesting.presentation.windows.instrument_connection_window import InstrumentConnectionWindow
 from autotesting.presentation.windows.config_editor_window import ConfigEditorDialog
+from autotesting.presentation.windows.operation_progress import run_with_progress
 from autotesting.presentation.windows.workflow_log_window import WorkflowLogDialog
 from autotesting.presentation.windows.workflow_monitor_window import WorkflowMonitorDialog
 from autotesting.application.workflow_modules import workflow_columns
@@ -365,7 +366,7 @@ class MainWindow(QMainWindow):
             self.test_data_repository.load_rows(self._make_project_storage_key(config))
         with self.config_service.transaction():
             added = self.config_service.append_config(config)
-            self.config_service.save()
+            run_with_progress(self, "正在保存项目配置，请稍候…", self.config_service.save)
             self.load_project_config(added, path)
 
     def _save_edited_config(self, config: ProjectConfig) -> None:
@@ -385,7 +386,7 @@ class MainWindow(QMainWindow):
             self.test_data_repository.load_rows(self._make_project_storage_key(config))
         with self.config_service.transaction():
             self.config_service.replace_current_config(config)
-            self.config_service.save()
+            run_with_progress(self, "正在保存项目配置，请稍候…", self.config_service.save)
             self.load_project_config(config, path)
 
     def export_test_history(self) -> None:
