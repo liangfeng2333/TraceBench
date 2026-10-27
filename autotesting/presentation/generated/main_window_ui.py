@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'main_window.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.10.3
+## Created by: Qt User Interface Compiler version 6.11.1
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -27,7 +27,7 @@ class Ui_MainWindow(object):
     def setupUi(self, MainWindow):
         if not MainWindow.objectName():
             MainWindow.setObjectName(u"MainWindow")
-        MainWindow.resize(868, 559)
+        MainWindow.resize(810, 643)
         self.actiondaoru1 = QAction(MainWindow)
         self.actiondaoru1.setObjectName(u"actiondaoru1")
         self.actiondaoru = QAction(MainWindow)
@@ -42,7 +42,7 @@ class Ui_MainWindow(object):
         self.actionExportHistory.setObjectName(u"actionExportHistory")
         self.centralwidget = QWidget(MainWindow)
         self.centralwidget.setObjectName(u"centralwidget")
-        self.centralwidget.setMinimumSize(QSize(400, 200))
+        self.centralwidget.setMinimumSize(QSize(700, 590))
         self.centralwidget.setAutoFillBackground(False)
         self.centralwidget.setStyleSheet(u"")
         self.gridLayout_2 = QGridLayout(self.centralwidget)
@@ -360,104 +360,6 @@ class Ui_MainWindow(object):
         self.tableW.setMinimumSize(QSize(0, 0))
         self.gridLayout = QGridLayout(self.tableW)
         self.gridLayout.setObjectName(u"gridLayout")
-        self.line_2 = QFrame(self.tableW)
-        self.line_2.setObjectName(u"line_2")
-        self.line_2.setFrameShape(QFrame.Shape.VLine)
-        self.line_2.setFrameShadow(QFrame.Shadow.Sunken)
-
-        self.gridLayout.addWidget(self.line_2, 0, 1, 1, 1)
-
-        self.widget_4 = QWidget(self.tableW)
-        self.widget_4.setObjectName(u"widget_4")
-        self.widget_4.setMinimumSize(QSize(80, 0))
-        self.verticalLayout_7 = QVBoxLayout(self.widget_4)
-        self.verticalLayout_7.setObjectName(u"verticalLayout_7")
-        self.verticalLayout_5 = QVBoxLayout()
-        self.verticalLayout_5.setObjectName(u"verticalLayout_5")
-        self.label_2 = QLabel(self.widget_4)
-        self.label_2.setObjectName(u"label_2")
-        sizePolicy.setHeightForWidth(self.label_2.sizePolicy().hasHeightForWidth())
-        self.label_2.setSizePolicy(sizePolicy)
-        self.label_2.setMaximumSize(QSize(16777215, 1000))
-        self.label_2.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        self.verticalLayout_5.addWidget(self.label_2)
-
-        self.lineEdit_2 = QLineEdit(self.widget_4)
-        self.lineEdit_2.setObjectName(u"lineEdit_2")
-        sizePolicy3.setHeightForWidth(self.lineEdit_2.sizePolicy().hasHeightForWidth())
-        self.lineEdit_2.setSizePolicy(sizePolicy3)
-
-        self.verticalLayout_5.addWidget(self.lineEdit_2)
-
-
-        self.verticalLayout_7.addLayout(self.verticalLayout_5)
-
-        self.verticalLayout_6 = QVBoxLayout()
-        self.verticalLayout_6.setObjectName(u"verticalLayout_6")
-        self.pushButton_4 = QPushButton(self.widget_4)
-        self.pushButton_4.setObjectName(u"pushButton_4")
-        sizePolicy1.setHeightForWidth(self.pushButton_4.sizePolicy().hasHeightForWidth())
-        self.pushButton_4.setSizePolicy(sizePolicy1)
-        self.pushButton_4.setMinimumSize(QSize(0, 20))
-        self.pushButton_4.setMaximumSize(QSize(16777215, 30))
-
-        self.verticalLayout_6.addWidget(self.pushButton_4)
-
-        self.pushButton_5 = QPushButton(self.widget_4)
-        self.pushButton_5.setObjectName(u"pushButton_5")
-        sizePolicy5 = QSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
-        sizePolicy5.setHorizontalStretch(0)
-        sizePolicy5.setVerticalStretch(0)
-        sizePolicy5.setHeightForWidth(self.pushButton_5.sizePolicy().hasHeightForWidth())
-        self.pushButton_5.setSizePolicy(sizePolicy5)
-        self.pushButton_5.setMinimumSize(QSize(0, 20))
-        self.pushButton_5.setMaximumSize(QSize(16777215, 30))
-
-        self.verticalLayout_6.addWidget(self.pushButton_5)
-
-        self.pushButton_6 = QPushButton(self.widget_4)
-        self.pushButton_6.setObjectName(u"pushButton_6")
-        sizePolicy5.setHeightForWidth(self.pushButton_6.sizePolicy().hasHeightForWidth())
-        self.pushButton_6.setSizePolicy(sizePolicy5)
-        self.pushButton_6.setMinimumSize(QSize(0, 20))
-        self.pushButton_6.setMaximumSize(QSize(16777215, 30))
-
-        self.verticalLayout_6.addWidget(self.pushButton_6)
-
-        self.pushButton_7 = QPushButton(self.widget_4)
-        self.pushButton_7.setObjectName(u"pushButton_7")
-        sizePolicy5.setHeightForWidth(self.pushButton_7.sizePolicy().hasHeightForWidth())
-        self.pushButton_7.setSizePolicy(sizePolicy5)
-        self.pushButton_7.setMinimumSize(QSize(0, 20))
-        self.pushButton_7.setMaximumSize(QSize(16777215, 30))
-
-        self.verticalLayout_6.addWidget(self.pushButton_7)
-
-        self.pushButton_8 = QPushButton(self.widget_4)
-        self.pushButton_8.setObjectName(u"pushButton_8")
-        sizePolicy5.setHeightForWidth(self.pushButton_8.sizePolicy().hasHeightForWidth())
-        self.pushButton_8.setSizePolicy(sizePolicy5)
-        self.pushButton_8.setMinimumSize(QSize(0, 20))
-        self.pushButton_8.setMaximumSize(QSize(16777215, 30))
-
-        self.verticalLayout_6.addWidget(self.pushButton_8)
-
-        self.verticalSpacer = QSpacerItem(20, 40, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
-
-        self.verticalLayout_6.addItem(self.verticalSpacer)
-
-
-        self.verticalLayout_7.addLayout(self.verticalLayout_6)
-
-        self.pushButton_13 = QPushButton(self.widget_4)
-        self.pushButton_13.setObjectName(u"pushButton_13")
-
-        self.verticalLayout_7.addWidget(self.pushButton_13)
-
-
-        self.gridLayout.addWidget(self.widget_4, 0, 2, 1, 1)
-
         self.tableWidget = QTableWidget(self.tableW)
         if (self.tableWidget.columnCount() < 15):
             self.tableWidget.setColumnCount(15)
@@ -538,6 +440,112 @@ class Ui_MainWindow(object):
 
         self.gridLayout.addWidget(self.tableWidget, 0, 0, 1, 1)
 
+        self.widget_4 = QWidget(self.tableW)
+        self.widget_4.setObjectName(u"widget_4")
+        self.widget_4.setMinimumSize(QSize(80, 0))
+        self.verticalLayout_6 = QVBoxLayout(self.widget_4)
+        self.verticalLayout_6.setObjectName(u"verticalLayout_6")
+        self.verticalLayout_5 = QVBoxLayout()
+        self.verticalLayout_5.setObjectName(u"verticalLayout_5")
+        self.rearAttenuationLabel = QLabel(self.widget_4)
+        self.rearAttenuationLabel.setObjectName(u"rearAttenuationLabel")
+        self.rearAttenuationLabel.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.verticalLayout_5.addWidget(self.rearAttenuationLabel)
+
+        self.rearAttenuationEdit = QLineEdit(self.widget_4)
+        self.rearAttenuationEdit.setObjectName(u"rearAttenuationEdit")
+        sizePolicy3.setHeightForWidth(self.rearAttenuationEdit.sizePolicy().hasHeightForWidth())
+        self.rearAttenuationEdit.setSizePolicy(sizePolicy3)
+
+        self.verticalLayout_5.addWidget(self.rearAttenuationEdit)
+
+        self.label_2 = QLabel(self.widget_4)
+        self.label_2.setObjectName(u"label_2")
+        sizePolicy.setHeightForWidth(self.label_2.sizePolicy().hasHeightForWidth())
+        self.label_2.setSizePolicy(sizePolicy)
+        self.label_2.setMaximumSize(QSize(16777215, 1000))
+        self.label_2.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.verticalLayout_5.addWidget(self.label_2)
+
+        self.lineEdit_2 = QLineEdit(self.widget_4)
+        self.lineEdit_2.setObjectName(u"lineEdit_2")
+        sizePolicy3.setHeightForWidth(self.lineEdit_2.sizePolicy().hasHeightForWidth())
+        self.lineEdit_2.setSizePolicy(sizePolicy3)
+
+        self.verticalLayout_5.addWidget(self.lineEdit_2)
+
+
+        self.verticalLayout_6.addLayout(self.verticalLayout_5)
+
+        self.pushButton_4 = QPushButton(self.widget_4)
+        self.pushButton_4.setObjectName(u"pushButton_4")
+        sizePolicy5 = QSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        sizePolicy5.setHorizontalStretch(0)
+        sizePolicy5.setVerticalStretch(0)
+        sizePolicy5.setHeightForWidth(self.pushButton_4.sizePolicy().hasHeightForWidth())
+        self.pushButton_4.setSizePolicy(sizePolicy5)
+        self.pushButton_4.setMinimumSize(QSize(0, 20))
+        self.pushButton_4.setMaximumSize(QSize(16777215, 16777215))
+
+        self.verticalLayout_6.addWidget(self.pushButton_4)
+
+        self.pushButton_5 = QPushButton(self.widget_4)
+        self.pushButton_5.setObjectName(u"pushButton_5")
+        sizePolicy5.setHeightForWidth(self.pushButton_5.sizePolicy().hasHeightForWidth())
+        self.pushButton_5.setSizePolicy(sizePolicy5)
+        self.pushButton_5.setMinimumSize(QSize(0, 20))
+        self.pushButton_5.setMaximumSize(QSize(16777215, 16777215))
+
+        self.verticalLayout_6.addWidget(self.pushButton_5)
+
+        self.pushButton_6 = QPushButton(self.widget_4)
+        self.pushButton_6.setObjectName(u"pushButton_6")
+        sizePolicy5.setHeightForWidth(self.pushButton_6.sizePolicy().hasHeightForWidth())
+        self.pushButton_6.setSizePolicy(sizePolicy5)
+        self.pushButton_6.setMinimumSize(QSize(0, 20))
+        self.pushButton_6.setMaximumSize(QSize(16777215, 16777215))
+
+        self.verticalLayout_6.addWidget(self.pushButton_6)
+
+        self.pushButton_7 = QPushButton(self.widget_4)
+        self.pushButton_7.setObjectName(u"pushButton_7")
+        sizePolicy5.setHeightForWidth(self.pushButton_7.sizePolicy().hasHeightForWidth())
+        self.pushButton_7.setSizePolicy(sizePolicy5)
+        self.pushButton_7.setMinimumSize(QSize(0, 20))
+        self.pushButton_7.setMaximumSize(QSize(16777215, 16777215))
+
+        self.verticalLayout_6.addWidget(self.pushButton_7)
+
+        self.pushButton_8 = QPushButton(self.widget_4)
+        self.pushButton_8.setObjectName(u"pushButton_8")
+        sizePolicy5.setHeightForWidth(self.pushButton_8.sizePolicy().hasHeightForWidth())
+        self.pushButton_8.setSizePolicy(sizePolicy5)
+        self.pushButton_8.setMinimumSize(QSize(0, 20))
+        self.pushButton_8.setMaximumSize(QSize(16777215, 16777215))
+
+        self.verticalLayout_6.addWidget(self.pushButton_8)
+
+        self.verticalSpacer = QSpacerItem(20, 34, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
+
+        self.verticalLayout_6.addItem(self.verticalSpacer)
+
+        self.pushButton_13 = QPushButton(self.widget_4)
+        self.pushButton_13.setObjectName(u"pushButton_13")
+
+        self.verticalLayout_6.addWidget(self.pushButton_13)
+
+
+        self.gridLayout.addWidget(self.widget_4, 0, 2, 1, 1)
+
+        self.line_2 = QFrame(self.tableW)
+        self.line_2.setObjectName(u"line_2")
+        self.line_2.setFrameShape(QFrame.Shape.VLine)
+        self.line_2.setFrameShadow(QFrame.Shadow.Sunken)
+
+        self.gridLayout.addWidget(self.line_2, 0, 1, 1, 1)
+
 
         self.verticalLayout_2.addWidget(self.tableW)
 
@@ -547,7 +555,7 @@ class Ui_MainWindow(object):
         MainWindow.setCentralWidget(self.centralwidget)
         self.menubar = QMenuBar(MainWindow)
         self.menubar.setObjectName(u"menubar")
-        self.menubar.setGeometry(QRect(0, 0, 868, 33))
+        self.menubar.setGeometry(QRect(0, 0, 810, 33))
         self.menubar.setAutoFillBackground(True)
         self.menubar.setStyleSheet(u"")
         self.menu = QMenu(self.menubar)
@@ -619,13 +627,6 @@ class Ui_MainWindow(object):
         self.label_4.setText(QCoreApplication.translate("MainWindow", u"\u5f53\u524d\u6d4b\u8bd5\uff1a", None))
         self.label_6.setText(QCoreApplication.translate("MainWindow", u"TestPrj", None))
         self.label_3.setText(QCoreApplication.translate("MainWindow", u"\u25cf", None))
-        self.label_2.setText(QCoreApplication.translate("MainWindow", u"\u8870\u51cf", None))
-        self.pushButton_4.setText(QCoreApplication.translate("MainWindow", u"B1", None))
-        self.pushButton_5.setText(QCoreApplication.translate("MainWindow", u"B2", None))
-        self.pushButton_6.setText(QCoreApplication.translate("MainWindow", u"B3", None))
-        self.pushButton_7.setText(QCoreApplication.translate("MainWindow", u"B4", None))
-        self.pushButton_8.setText(QCoreApplication.translate("MainWindow", u"B5", None))
-        self.pushButton_13.setText(QCoreApplication.translate("MainWindow", u"\u4fdd\u5b58", None))
         ___qtablewidgetitem = self.tableWidget.horizontalHeaderItem(0)
         ___qtablewidgetitem.setText(QCoreApplication.translate("MainWindow", u"\u65b0\u5efa\u5217", None))
         ___qtablewidgetitem1 = self.tableWidget.horizontalHeaderItem(1)
@@ -684,6 +685,15 @@ class Ui_MainWindow(object):
         ___qtablewidgetitem27.setText(QCoreApplication.translate("MainWindow", u"\u65b0\u5efa\u884c", None))
         ___qtablewidgetitem28 = self.tableWidget.verticalHeaderItem(13)
         ___qtablewidgetitem28.setText(QCoreApplication.translate("MainWindow", u"\u65b0\u5efa\u884c", None))
+        self.rearAttenuationLabel.setText(QCoreApplication.translate("MainWindow", u"\u540e\u7ea7\u8870\u51cf", None))
+        self.rearAttenuationEdit.setText(QCoreApplication.translate("MainWindow", u"0", None))
+        self.label_2.setText(QCoreApplication.translate("MainWindow", u"\u524d\u7ea7\u8870\u51cf", None))
+        self.pushButton_4.setText(QCoreApplication.translate("MainWindow", u"B1", None))
+        self.pushButton_5.setText(QCoreApplication.translate("MainWindow", u"B2", None))
+        self.pushButton_6.setText(QCoreApplication.translate("MainWindow", u"B3", None))
+        self.pushButton_7.setText(QCoreApplication.translate("MainWindow", u"B4", None))
+        self.pushButton_8.setText(QCoreApplication.translate("MainWindow", u"B5", None))
+        self.pushButton_13.setText(QCoreApplication.translate("MainWindow", u"\u4fdd\u5b58", None))
         self.menu.setTitle(QCoreApplication.translate("MainWindow", u"\u6587\u4ef6", None))
         self.menu_2.setTitle(QCoreApplication.translate("MainWindow", u"\u9009\u62e9\u9879\u76ee", None))
     # retranslateUi

@@ -1,6 +1,7 @@
 """四种仪器驱动的 SCPI 命令测试，不访问真实硬件。"""
 
 import unittest
+from unittest.mock import Mock, patch
 
 from drivers.agilent_e8251a import AgilentE8251A
 from drivers.keysight_n9020a import KeysightN9020A
@@ -131,7 +132,7 @@ class KeysightN9020ATest(unittest.TestCase):
         self.assertIn("CALC:MARK2:FUNC NOIS", resource.writes)
 
     def test_controls_phase_noise_log_plot_and_reads_offset_marker(self) -> None:
-        resource = FakeVisaResource({"CALC:LPL:MARK1:Y?": "-83.25"})
+        resource = FakeVisaResource({"CALC:LPL:MARK1:Y?": "-83.25", "*ESR?": "1"})
         driver = KeysightN9020A(resource)
 
         driver.select_phase_noise()
@@ -144,8 +145,81 @@ class KeysightN9020ATest(unittest.TestCase):
         self.assertEqual(-83.25, value)
         self.assertIn("INST:SEL PNOISE", resource.writes)
         self.assertIn("CONF:LPL", resource.writes)
-        self.assertIn("FREQ:CARR:SEAR", resource.writes)
+        self.assertIn("FREQ:CARR:SEAR;*OPC", resource.writes)
         self.assertIn("CALC:LPL:MARK1:X 10000 HZ", resource.writes)
+
+    def test_carrier_search_clears_stale_completion_and_waits_for_current_search(self):
+        resource = FakeVisaResource()
+        resource.query = Mock(side_effect=["1", "0", "+1"])
+        with patch("drivers.keysight_n9020a.time.sleep") as sleep:
+            KeysightN9020A(resource).search_phase_noise_carrier(timeout_seconds=0.5)
+        self.assertEqual(["FREQ:CARR:SEAR;*OPC"], resource.writes)
+        self.assertEqual(3, resource.query.call_count)
+        self.assertEqual([(("*ESR?",), {})] * 3, resource.query.call_args_list)
+        sleep.assert_called_once()
+        self.assertEqual(3000, resource.timeout)
+
+    def test_carrier_search_times_out_and_restores_visa_timeout(self):
+        resource = FakeVisaResource({"*ESR?": "0"})
+        clock = [0.0]
+        def advance(seconds):
+            clock[0] += seconds
+        with patch("drivers.keysight_n9020a.time.monotonic", side_effect=lambda: clock[0]), \
+                patch("drivers.keysight_n9020a.time.sleep", side_effect=advance):
+            with self.assertRaisesRegex(InstrumentDriverError, "载波搜索超时.*0.1 s"):
+                KeysightN9020A(resource).search_phase_noise_carrier(timeout_seconds=0.1)
+        self.assertEqual(0.1, clock[0])
+        self.assertEqual(3000, resource.timeout)
+        self.assertNotIn("*OPC?", resource.queries)
+
+    def test_carrier_search_rejects_invalid_and_error_status_even_with_opc_set(self):
+        for response in ("bad", "256", "-1", "33", "5", "9", "17"):
+            with self.subTest(response=response):
+                resource = FakeVisaResource()
+                resource.query = Mock(side_effect=["0", response])
+                with self.assertRaisesRegex(InstrumentDriverError, "状态响应异常|仪器报告"):
+                    KeysightN9020A(resource).search_phase_noise_carrier()
+                self.assertEqual(3000, resource.timeout)
+
+    def test_carrier_search_reports_visa_timeout_and_other_io_errors(self):
+        from pyvisa.errors import VisaIOError
+        for error in (TimeoutError("timeout"), VisaIOError(-1073807339), RuntimeError("连接断开")):
+            with self.subTest(error=type(error).__name__):
+                resource = FakeVisaResource()
+                observed_timeouts = []
+                def query(command):
+                    observed_timeouts.append(resource.timeout)
+                    if len(observed_timeouts) == 1:
+                        return "0"
+                    raise error
+                resource.query = query
+                with self.assertRaisesRegex(InstrumentDriverError, "载波搜索通信超时|连接断开"):
+                    KeysightN9020A(resource).search_phase_noise_carrier(timeout_seconds=0.5)
+                self.assertTrue(all(0 < value <= 500 for value in observed_timeouts))
+                self.assertEqual(3000, resource.timeout)
+
+    def test_carrier_search_honors_cancellation_and_restores_timeout(self):
+        resource = FakeVisaResource()
+        check = Mock(side_effect=[None, None, None, RuntimeError("测试已取消")])
+        with self.assertRaisesRegex(RuntimeError, "测试已取消"):
+            KeysightN9020A(resource).search_phase_noise_carrier(check_cancelled=check)
+        self.assertEqual(3000, resource.timeout)
+
+    def test_carrier_search_restores_timeout_if_start_command_fails(self):
+        resource = FakeVisaResource()
+        resource.write = Mock(side_effect=RuntimeError('写入失败'))
+        with self.assertRaisesRegex(InstrumentDriverError, '写入失败'):
+            KeysightN9020A(resource).search_phase_noise_carrier()
+        self.assertEqual(3000, resource.timeout)
+
+    def test_carrier_search_rejects_invalid_timeout_before_io(self):
+        for timeout in (0, -1, float("inf"), float("nan"), 3601, 0.0001):
+            with self.subTest(timeout=timeout):
+                resource = FakeVisaResource()
+                with self.assertRaises(InstrumentDriverError):
+                    KeysightN9020A(resource).search_phase_noise_carrier(timeout_seconds=timeout)
+                self.assertEqual([], resource.writes)
+                self.assertEqual([], resource.queries)
 
     def test_reads_delta_marker_at_relative_offset(self) -> None:
         resource = FakeVisaResource({"CALC:MARK1:Y?": "-27.5"})

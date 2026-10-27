@@ -173,8 +173,10 @@ def testCustomGain(item, context):
 - 不要在测试步骤中调用仪器的 `close()`；连接只由连接窗口的“断开”按钮关闭。
 - 使用 `context.sleep()`，不要直接使用 `time.sleep()`，这样模拟测试可以跳过真实等待。
 - 耗时循环中调用 `context.check_cancelled()`，使停止测试可以及时生效。
-- 主窗口衰减补偿值在 `context.analyzer_amplitude_offset_db`，应写入频谱仪
+- 主窗口后级衰减补偿值在 `context.analyzer_amplitude_offset_db`，应写入频谱仪
   `set_amplitude_offset_db()`。
+- 前级衰减值在 `context.front_attenuation_db`，增益计算的输入功率为信号源功率减去
+  输入路径损耗和前级衰减；IMD3、功率/P1dB 只使用后级衰减补偿。
 
 ## 4. 电源测试示例
 
@@ -332,7 +334,8 @@ return TestResult(
 | `require_power_supply()` | 获取 UDP3305S-E 或 DP832 兼容电源驱动 |
 | `find_result(reference)` | 按测试项 ID 或唯一显示名称读取之前的测试结果 |
 | `results_by_id` | 当前测试轮已经完成的全部结果映射 |
-| `analyzer_amplitude_offset_db` | 主窗口设置的频谱仪衰减补偿值 |
+| `analyzer_amplitude_offset_db` | 主窗口后级衰减补偿值，写入频谱仪 |
+| `front_attenuation_db` | 主窗口前级衰减补偿值，用于增益计算 |
 | `measurement_delay_seconds` | 主窗口设置的额外测试延时，单位秒 |
 | `settle(seconds)` | 仪器指令发出后、读取测量值前的等待；自动叠加测试延时 |
 | `sleep(seconds)` | 不叠加测试延时的普通等待入口 |
@@ -424,7 +427,7 @@ YAML 中必须把被依赖项放在此步骤之前。
 | `configure_phase_noise_log_plot()` | 发送 `CONF:LPL` |
 | `set_phase_noise_decade_table(enabled)` | 显示或关闭 decade table |
 | `set_phase_noise_averaging(enabled)` | 打开或关闭相噪平均 |
-| `search_phase_noise_carrier()` | 搜索相噪载波 |
+| `search_phase_noise_carrier(timeout_seconds=18.0, check_cancelled=None)` | 搜索相噪载波并等待仪器确认完成；超时或状态异常时报错，可注入取消检查 |
 | `position_phase_noise_marker(offset_hz, marker=1)` | 把相噪 Marker 移到指定偏移 |
 | `read_phase_noise_marker(marker=1)` | 读取当前位置相噪，dBc/Hz |
 | `phase_noise_marker_at(offset_hz, marker=1)` | 定位并立即读取；需要等待稳定时应拆成上面两个调用 |

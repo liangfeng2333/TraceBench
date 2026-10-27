@@ -28,8 +28,6 @@ steps:
   - action: analyzer_averaging
     enabled: false
   - action: analyzer_carrier
-    seconds: '0'
-  - action: wait
     seconds: CarrierSearchTime
 - action: group
   label: 循环测量
@@ -166,12 +164,13 @@ inputs:
   advanced: true
   minimum: 0
 - name: CarrierSearchTime
-  label: 载波搜索等待
+  label: 载波搜索超时
   type: number
   default: 18
   unit: s
   advanced: true
-  minimum: 0
+  minimum: 0.001
+  maximum: 3600
 - name: MarkerSettlingTime
   label: 标记稳定等待
   type: number

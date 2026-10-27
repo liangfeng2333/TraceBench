@@ -12,6 +12,7 @@ class ConfigurationError(ValueError):
 
 
 SERIAL_COMMAND_KEYS = ("BeforeTestCommands", "AfterTestCommands")
+BUTTON_TEST_IDS = ("B1", "B2", "B3", "B4", "B5")
 
 
 def parse_serial_commands(value: Any) -> Tuple[bytes, ...]:
@@ -127,6 +128,10 @@ class TestItem:
         return str(self.parameters.get("steps", ""))
 
     @property
+    def is_button_test(self) -> bool:
+        return self.item_id in BUTTON_TEST_IDS
+
+    @property
     def default_selected(self) -> bool:
         return self.parameters.get("DefaultSelected", True)
 
@@ -168,6 +173,10 @@ class ProjectConfig:
         duplicate_ids = sorted({item_id for item_id in ids if ids.count(item_id) > 1})
         if duplicate_ids:
             raise ConfigurationError(f"测试项 ID 不能重复: {', '.join(duplicate_ids)}")
+        self._order_button_tests()
+
+    def _order_button_tests(self) -> None:
+        self.test_items.sort(key=lambda item: (item.is_button_test, item.item_id if item.is_button_test else ""))
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> "ProjectConfig":
@@ -204,10 +213,12 @@ class ProjectConfig:
         copied = TestItem(item.item_id, deepcopy(item.parameters))
         if position is None:
             self.test_items.append(copied)
+            self._order_button_tests()
             return
         if position < 0 or position > len(self.test_items):
             raise ConfigurationError(f"测试项位置超出范围: {position}")
         self.test_items.insert(position, copied)
+        self._order_button_tests()
 
     def update_test_item(self, item_id: str, replacement: TestItem) -> None:
         if replacement.item_id != item_id and any(item.item_id == replacement.item_id for item in self.test_items):
@@ -215,6 +226,7 @@ class ProjectConfig:
         for index, item in enumerate(self.test_items):
             if item.item_id == item_id:
                 self.test_items[index] = TestItem(replacement.item_id, deepcopy(replacement.parameters))
+                self._order_button_tests()
                 return
         raise ConfigurationError(f"测试项不存在: {item_id}")
 

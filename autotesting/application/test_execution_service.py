@@ -4,6 +4,7 @@ import logging
 import math
 import time
 from collections import OrderedDict
+from copy import deepcopy
 from dataclasses import replace
 from threading import Event
 from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
@@ -52,6 +53,7 @@ class TestExecutionService:
         self._serial_command_sender = serial_command_sender
         self._cancel_event = Event()
         self._analyzer_amplitude_offset_db = 0.0
+        self._front_attenuation_db = 0.0
         self._measurement_delay_seconds = 0.0
         self._results: "OrderedDict[str, TestResult]" = OrderedDict()
 
@@ -103,11 +105,22 @@ class TestExecutionService:
         return self._analyzer_amplitude_offset_db
 
     def set_analyzer_amplitude_offset_db(self, offset_db: float) -> None:
-        """设置后续测试写入频谱仪的外部衰减补偿。"""
+        """设置后续测试写入频谱仪的后级衰减补偿。"""
         value = float(offset_db)
         if not math.isfinite(value) or not -200.0 <= value <= 200.0:
-            raise ValueError(f"频谱仪衰减补偿必须在 -200～200 dB 范围内: {offset_db}")
+            raise ValueError(f"后级衰减补偿必须在 -200～200 dB 范围内: {offset_db}")
         self._analyzer_amplitude_offset_db = value
+
+    @property
+    def front_attenuation_db(self) -> float:
+        return self._front_attenuation_db
+
+    def set_front_attenuation_db(self, attenuation_db: float) -> None:
+        """设置增益测量使用的前级衰减补偿。"""
+        value = float(attenuation_db)
+        if not math.isfinite(value) or not -200.0 <= value <= 200.0:
+            raise ValueError(f"前级衰减补偿必须在 -200～200 dB 范围内: {attenuation_db}")
+        self._front_attenuation_db = value
 
     @property
     def measurement_delay_seconds(self) -> float:
@@ -165,6 +178,8 @@ class TestExecutionService:
                 if workflow_dependencies(item):
                     for reference, channels in workflow_dependencies(item):
                         dependency = self._resolve_dependency(reference, all_items)
+                        if dependency.is_button_test:
+                            raise ConfigurationError(f"按钮测试项 {dependency.item_id} 不保存结果，不能作为依赖项")
                         if dependency.item_id in positions:
                             if positions[dependency.item_id] >= index:
                                 raise ConfigurationError(f"依赖项 {reference} 必须在 {item.item_id} 之前执行")
@@ -195,14 +210,16 @@ class TestExecutionService:
 
     def execute_test_item(self, item: TestItem, *, on_workflow_event=None) -> TestResult:
         # 重测立即使旧结果及依赖它的计算结果失效。
-        self._invalidate_results_from(item)
+        if not item.is_button_test:
+            self._invalidate_results_from(item)
         self._instruments.begin_item(item.parameters.get("InstrumentInitialization", item.parameters.get("Workflow", {}).get("initialization", "auto")))
-        sampler = PowerSampler(lambda: self._instruments.power_supply(), self._sampling_channels(item))
+        sampler = PowerSampler(lambda: self._instruments.power_supply(), [] if item.is_button_test else self._sampling_channels(item))
         context_arguments = {
             "instruments": self._instruments,
-            "results_by_id": self._results,
+            "results_by_id": deepcopy(self._results) if item.is_button_test else self._results,
             "second_signal_source": self._second_signal_source,
             "analyzer_amplitude_offset_db": self._analyzer_amplitude_offset_db,
+            "front_attenuation_db": self._front_attenuation_db,
             "measurement_delay_seconds": self._measurement_delay_seconds,
             "sleep": self._wait,
             "is_cancelled": self._cancelled,
@@ -234,16 +251,19 @@ class TestExecutionService:
                 self._control_power(item, item.power_off, enabled=False)
         except Exception as exc:
             self._instruments.invalidate(self._instruments.touched, "测试报错或取消")
-            self._results[item.item_id] = replace(
+            failed_result = replace(
                 TestResult.error_result(item.item_id, item.name, item.step, str(exc)),
                 metadata={**(result.metadata if result is not None else {}),
                           **getattr(exc, "workflow_metadata", {}), **sampler.metadata,
                           "instrument_actions": list(self._instruments.events)},
                 measurements=getattr(exc, "workflow_measurements", result.measurements if result is not None else ()),
             )
+            if not item.is_button_test:
+                self._results[item.item_id] = failed_result
             raise
         result = replace(result, metadata={**result.metadata, "instrument_actions": list(self._instruments.events)})
-        self._results[item.item_id] = result
+        if not item.is_button_test:
+            self._results[item.item_id] = result
         return result
 
     def _send_serial_commands(self, item: TestItem, key: str) -> None:
@@ -314,6 +334,10 @@ class TestExecutionService:
         continue_on_error: bool = False,
     ) -> List[TestResult]:
         selected_items = self._select_configured_items(item_ids)
+        if item_ids is None:
+            selected_items = [item for item in selected_items if not item.is_button_test]
+        elif any(item.is_button_test for item in selected_items):
+            raise ConfigurationError("按钮测试项只能通过对应按钮单独执行")
         issues = self.validate_execution_plan(item.item_id for item in selected_items)
         if issues:
             raise ConfigurationError("；".join(f"{key}: {message}" for key, message in issues.items()))

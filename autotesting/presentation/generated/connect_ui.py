@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'connect.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.11.1
+## Created by: Qt User Interface Compiler version 6.10.3
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -15,63 +15,80 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QApplication, QCheckBox, QHBoxLayout, QLineEdit,
-    QPushButton, QSizePolicy, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QGridLayout, QHBoxLayout,
+    QLabel, QLineEdit, QPushButton, QSizePolicy,
+    QVBoxLayout, QWidget)
 
 class Ui_Form(object):
     def setupUi(self, Form):
         if not Form.objectName():
             Form.setObjectName(u"Form")
-        Form.resize(523, 143)
+        Form.resize(620, 143)
         self.verticalLayout_3 = QVBoxLayout(Form)
         self.verticalLayout_3.setObjectName(u"verticalLayout_3")
-        self.horizontalLayout = QHBoxLayout()
-        self.horizontalLayout.setObjectName(u"horizontalLayout")
-        self.verticalLayout = QVBoxLayout()
-        self.verticalLayout.setObjectName(u"verticalLayout")
+        self.instrumentGrid = QGridLayout()
+        self.instrumentGrid.setObjectName(u"instrumentGrid")
         self.CBSS = QCheckBox(Form)
         self.CBSS.setObjectName(u"CBSS")
 
-        self.verticalLayout.addWidget(self.CBSS)
+        self.instrumentGrid.addWidget(self.CBSS, 0, 0, 1, 1)
 
         self.CBSA = QCheckBox(Form)
         self.CBSA.setObjectName(u"CBSA")
 
-        self.verticalLayout.addWidget(self.CBSA)
+        self.instrumentGrid.addWidget(self.CBSA, 1, 0, 1, 1)
 
         self.CBPS = QCheckBox(Form)
         self.CBPS.setObjectName(u"CBPS")
 
-        self.verticalLayout.addWidget(self.CBPS)
+        self.instrumentGrid.addWidget(self.CBPS, 2, 0, 1, 1)
 
-
-        self.horizontalLayout.addLayout(self.verticalLayout)
-
-        self.verticalLayout_2 = QVBoxLayout()
-        self.verticalLayout_2.setObjectName(u"verticalLayout_2")
         self.LESS = QLineEdit(Form)
         self.LESS.setObjectName(u"LESS")
 
-        self.verticalLayout_2.addWidget(self.LESS)
+        self.instrumentGrid.addWidget(self.LESS, 0, 1, 1, 1)
 
         self.LESA = QLineEdit(Form)
         self.LESA.setObjectName(u"LESA")
 
-        self.verticalLayout_2.addWidget(self.LESA)
+        self.instrumentGrid.addWidget(self.LESA, 1, 1, 1, 1)
 
         self.LEPS = QLineEdit(Form)
         self.LEPS.setObjectName(u"LEPS")
 
-        self.verticalLayout_2.addWidget(self.LEPS)
+        self.instrumentGrid.addWidget(self.LEPS, 2, 1, 1, 1)
+
+        self.ModelSS = QLabel(Form)
+        self.ModelSS.setObjectName(u"ModelSS")
+        self.ModelSS.setMinimumSize(QSize(110, 0))
+        self.ModelSS.setTextFormat(Qt.PlainText)
+
+        self.instrumentGrid.addWidget(self.ModelSS, 0, 2, 1, 1)
+
+        self.ModelSA = QLabel(Form)
+        self.ModelSA.setObjectName(u"ModelSA")
+        self.ModelSA.setMinimumSize(QSize(110, 0))
+        self.ModelSA.setTextFormat(Qt.PlainText)
+
+        self.instrumentGrid.addWidget(self.ModelSA, 1, 2, 1, 1)
+
+        self.ModelPS = QLabel(Form)
+        self.ModelPS.setObjectName(u"ModelPS")
+        self.ModelPS.setMinimumSize(QSize(110, 0))
+        self.ModelPS.setTextFormat(Qt.PlainText)
+
+        self.instrumentGrid.addWidget(self.ModelPS, 2, 2, 1, 1)
 
 
-        self.horizontalLayout.addLayout(self.verticalLayout_2)
-
-
-        self.verticalLayout_3.addLayout(self.horizontalLayout)
+        self.verticalLayout_3.addLayout(self.instrumentGrid)
 
         self.horizontalLayout_2 = QHBoxLayout()
         self.horizontalLayout_2.setObjectName(u"horizontalLayout_2")
+        self.BTscan = QPushButton(Form)
+        self.BTscan.setObjectName(u"BTscan")
+
+        self.horizontalLayout_2.addWidget(self.BTscan)
+
         self.BTconnect = QPushButton(Form)
         self.BTconnect.setObjectName(u"BTconnect")
 
@@ -90,6 +107,12 @@ class Ui_Form(object):
 
         self.verticalLayout_3.addLayout(self.horizontalLayout_2)
 
+        self.scanStatus = QLabel(Form)
+        self.scanStatus.setObjectName(u"scanStatus")
+        self.scanStatus.setWordWrap(True)
+
+        self.verticalLayout_3.addWidget(self.scanStatus)
+
 
         self.retranslateUi(Form)
 
@@ -101,8 +124,13 @@ class Ui_Form(object):
         self.CBSS.setText(QCoreApplication.translate("Form", u"\u4fe1\u53f7\u6e90", None))
         self.CBSA.setText(QCoreApplication.translate("Form", u"\u9891\u8c31\u4eea", None))
         self.CBPS.setText(QCoreApplication.translate("Form", u"\u7535\u6e90", None))
+        self.ModelSS.setText(QCoreApplication.translate("Form", u"\u672a\u8bc6\u522b", None))
+        self.ModelSA.setText(QCoreApplication.translate("Form", u"\u672a\u8bc6\u522b", None))
+        self.ModelPS.setText(QCoreApplication.translate("Form", u"\u672a\u8bc6\u522b", None))
+        self.BTscan.setText(QCoreApplication.translate("Form", u"\u626b\u63cf\u4eea\u5668", None))
         self.BTconnect.setText(QCoreApplication.translate("Form", u"\u8fde\u63a5", None))
         self.BTdisconnect.setText(QCoreApplication.translate("Form", u"\u65ad\u5f00", None))
         self.BTclose.setText(QCoreApplication.translate("Form", u"\u5173\u95ed", None))
+        self.scanStatus.setText("")
     # retranslateUi
 

@@ -113,8 +113,10 @@ for key, (label, device, _method, definitions) in INSTRUMENT_STEPS.items():
     fields = [Field(name, title, kind, default, unit=unit) for name, title, kind, default, unit, _scale in definitions]
     if key in WAITING:
         seconds = {"source_preset": ".8", "analyzer_preset": ".8", "source_multitone": "2",
-                   "analyzer_phase_noise": ".1", "analyzer_log_plot": ".2", "analyzer_carrier": "18"}[key]
-        fields.append(Field("seconds", "设置后等待", default=seconds, unit="s", advanced=key != "analyzer_carrier"))
+                   "analyzer_phase_noise": ".1", "analyzer_log_plot": ".2"}[key]
+        fields.append(Field("seconds", "设置后等待", default=seconds, unit="s", advanced=True))
+    if key == "analyzer_carrier":
+        fields.append(Field("seconds", "载波搜索超时", default="18", unit="s"))
     if key in READINGS:
         fields.append(TARGET)
     if key == "analyzer_peak":

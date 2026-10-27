@@ -286,7 +286,7 @@ class WorkflowMethodWidgetTest(unittest.TestCase):
             editor.publish_method()
             self.assertIsNotNone(editor.saved_method)
             editor.publish_method()
-            self.assertEqual(2, editor.saved_method["version"])
+            self.assertEqual(1, editor.saved_method["version"])
             widget = WorkflowInputsWidget()
             self.addCleanup(widget.close)
             widget.set_workflow(editor.saved_method["workflow"])

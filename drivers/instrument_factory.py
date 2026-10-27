@@ -33,6 +33,11 @@ class SupportedInstrumentDriverFactory:
         "power_supply": RigolDP832,
     }
 
+    _DISCOVERY_MODEL_ROLES = {
+        "SMB100B": "signal_source",
+        "E4440A": "spectrum_analyzer",
+    }
+
     _POWER_SUPPLY_MANUFACTURER_DRIVERS: Tuple[
         Tuple[Tuple[str, ...], Type[ScpiInstrument]], ...
     ] = (
@@ -72,6 +77,15 @@ class SupportedInstrumentDriverFactory:
 
         fallback_driver = self._select_fallback_driver(instrument_id, identity)
         return fallback_driver(resource, identity)
+
+    def identify_role(self, response: str) -> Optional[str]:
+        """只用明确的型号映射分类；兼容驱动不能作为未知设备的类型依据。"""
+        identity = InstrumentIdentity.parse(response)
+        normalized_model = self._normalize_model(identity.model)
+        for role, drivers in self._ROLE_DRIVERS.items():
+            if any(normalized_model == self._normalize_model(driver.MODEL) for driver in drivers):
+                return role
+        return self._DISCOVERY_MODEL_ROLES.get(normalized_model)
 
     def _select_fallback_driver(
         self,

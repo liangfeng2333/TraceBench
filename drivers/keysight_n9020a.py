@@ -1,6 +1,8 @@
 """Agilent/Keysight N9020A MXA 信号分析仪驱动。"""
 
-from typing import List, Optional
+import math
+import time
+from typing import Callable, List, Optional
 
 from drivers.pyvisa_connector import VisaResource
 from drivers.scpi_instrument import (
@@ -42,8 +44,57 @@ class KeysightN9020A(ScpiInstrument):
     def set_phase_noise_averaging(self, enabled: bool) -> None:
         self.write(f"SENS:LPLOT:AVER {'ON' if enabled else 'OFF'}")
 
-    def search_phase_noise_carrier(self) -> None:
-        self.write("FREQ:CARR:SEAR")
+    def search_phase_noise_carrier(
+        self, timeout_seconds: float = 18.0, *,
+        check_cancelled: Optional[Callable[[], None]] = None,
+    ) -> None:
+        """搜索载波，轮询 OPC 完成事件；超时或状态异常时停止流程。"""
+        timeout = require_range("N9020A 载波搜索超时(s)", timeout_seconds, 0.001, 3600.0)
+        with self._io_lock:
+            deadline = time.monotonic() + timeout
+            previous_timeout = self._resource.timeout
+
+            def check_remaining():
+                if check_cancelled is not None:
+                    check_cancelled()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise InstrumentDriverError(f"N9020A 载波搜索超时（{timeout:g} s），未收到仪器完成确认")
+                self._resource.timeout = max(1, math.floor(remaining * 1000))
+                return remaining
+
+            def event_status():
+                check_remaining()
+                response = self.query("*ESR?")
+                check_remaining()
+                try:
+                    status = int(response)
+                except ValueError as exc:
+                    raise InstrumentDriverError(f"N9020A 载波搜索状态响应异常: {response}") from exc
+                if not 0 <= status <= 255:
+                    raise InstrumentDriverError(f"N9020A 载波搜索状态响应异常: {response}")
+                return status
+
+            try:
+                # ESR 为读后清零：先清掉上一次的 OPC，再等待本次搜索的完成事件。
+                # 使用 *OPC 而非阻塞的 *OPC?，避免超时后留下迟到的完成响应。
+                event_status()
+                check_remaining()
+                self.write("FREQ:CARR:SEAR;*OPC")
+                while True:
+                    status = event_status()
+                    if status & 0x3C:
+                        raise InstrumentDriverError(f"N9020A 载波搜索失败（ESR={status}），仪器报告命令或执行错误")
+                    if status & 1:
+                        return
+                    time.sleep(min(0.05, check_remaining()))
+            except InstrumentDriverError as exc:
+                cause = exc.__cause__
+                if isinstance(cause, TimeoutError) or getattr(cause, "error_code", None) == -1073807339:
+                    raise InstrumentDriverError(f"N9020A 载波搜索通信超时（上限 {timeout:g} s），未收到仪器完成确认") from exc
+                raise
+            finally:
+                self._resource.timeout = previous_timeout
 
     def phase_noise_marker_at(self, offset_hz: float, marker: int = 1) -> float:
         """读取 Log Plot 指定频偏处的相噪值，单位为 dBc/Hz。"""

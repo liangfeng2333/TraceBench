@@ -3,6 +3,7 @@
 from typing import Callable, Iterable, List
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QAbstractItemView, QListWidget, QListWidgetItem, QWidget
 
 from autotesting.application.test_selection_service import TestSelectionService
@@ -98,6 +99,15 @@ class TestSelectionWindow(QWidget):
             list_item = QListWidgetItem(self.selection_service.display_label(test_item))
             list_item.setData(Qt.ItemDataRole.UserRole, test_item.item_id)
             list_item.setToolTip(f"ID: {test_item.item_id}\n测试步骤: {test_item.step or '未配置'}")
+            if test_item.is_button_test:
+                list_item.setText(f"{test_item.name} [{test_item.item_id} · 按钮测试]")
+                list_item.setForeground(QColor("#2563eb"))
+                font = list_item.font()
+                font.setBold(True)
+                list_item.setFont(font)
+                list_item.setFlags(list_item.flags() & ~(Qt.ItemFlag.ItemIsSelectable
+                    | Qt.ItemFlag.ItemIsDragEnabled | Qt.ItemFlag.ItemIsDropEnabled))
+                list_item.setToolTip("仅通过主窗口对应按钮执行，不参加常规选测，不写入表格或保存结果。")
             widget.addItem(list_item)
 
     @staticmethod

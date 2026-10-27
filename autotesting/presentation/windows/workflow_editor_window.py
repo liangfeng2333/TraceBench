@@ -410,7 +410,8 @@ class WorkflowEditorDialog(QDialog):
         symbols = workflow_scope(draft, current.path)
         inputs = {entry["name"] for entry in draft.get("inputs", [])}
         labels = {entry["name"]:entry.get("label",entry["name"]) for entry in draft.get("inputs", [])}
-        labels.update({"analyzerOffset":"主窗口 · 幅度补偿", "measurementDelay":"额外测量延时"})
+        labels.update({"analyzerOffset":"主窗口后级衰减补偿", "frontAttenuation":"主窗口前级衰减补偿",
+                       "measurementDelay":"额外测量延时"})
         for entry in self._items.values():
             source = getattr(entry, "node", None)
             if not source: continue
@@ -544,7 +545,8 @@ class WorkflowEditorDialog(QDialog):
         import re
         from autotesting.application.workflow_modules import walk_nodes
         labels={spec["name"]:spec.get("label",spec["name"]) for spec in self._workflow.get("inputs",[])}
-        labels.update({"analyzerOffset":"主窗口幅度补偿","measurementDelay":"额外测量延时"})
+        labels.update({"analyzerOffset":"主窗口后级衰减补偿","frontAttenuation":"主窗口前级衰减补偿",
+                       "measurementDelay":"额外测量延时"})
         for source in walk_nodes(self._workflow):
             title=source.get("title") or ACTIONS[source["action"]].label
             if "target" in source:labels[source["target"]]=title+"的结果"

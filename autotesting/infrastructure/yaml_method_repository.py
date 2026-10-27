@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from pathlib import Path
+from shutil import copy2
 from uuid import uuid4
 
 import yaml
@@ -50,16 +51,55 @@ class TestMethodLibrary:
         entries = self.entries()
         if method_id is not None and not any(entry["id"] == method_id for entry in entries):
             raise ConfigurationError("待更新的方法不存在")
+        users = [entry for entry in entries if not entry.get("builtin")]
+        digest = workflow_digest(workflow)
+        # 发布是幂等操作，包括从没有方法引用的项目快照重新发布。
+        identical = next((entry for entry in reversed(users) if entry["sha256"] == digest), None)
+        if identical is not None:
+            return deepcopy(identical)
         if method_id is None or method_id.startswith("builtin."):
-            method_id = uuid4().hex
+            named = next((entry for entry in reversed(users) if entry["name"] == workflow["name"]), None)
+            method_id = named["id"] if named else uuid4().hex
         version = max((entry["version"] for entry in entries if entry["id"] == method_id), default=0) + 1
         entry = {"id": method_id, "name": workflow["name"], "version": version,
-                 "sha256": workflow_digest(workflow), "workflow": deepcopy(workflow)}
-        users = [entry for entry in entries if not entry.get("builtin")]
+                 "sha256": digest, "workflow": deepcopy(workflow)}
         users.append(entry)
+        self._save_users(users)
+        return deepcopy(entry)
+
+    def delete(self, method_id):
+        """删除用户方法的全部版本；项目内的固定快照不依赖此文件。"""
+        if method_id.startswith("builtin."):
+            raise ConfigurationError("内置方法不能删除")
+        users = [entry for entry in self.entries() if not entry.get("builtin")]
+        retained = [entry for entry in users if entry["id"] != method_id]
+        if len(retained) == len(users):
+            raise ConfigurationError("待删除的方法不存在")
+        self._save_users(retained)
+
+    def deduplicate(self):
+        """备份后清除内容完全相同的历史记录，保留最后发布的 ID 和版本。"""
+        users = [entry for entry in self.entries() if not entry.get("builtin")]
+        seen, retained = set(), []
+        for entry in reversed(users):
+            if entry["sha256"] not in seen:
+                seen.add(entry["sha256"])
+                retained.append(entry)
+        removed = len(users) - len(retained)
+        if removed:
+            backup = self.path.with_name(self.path.name + ".before-dedup.bak")
+            try:
+                # 不覆盖首次备份，以便恢复清理前的全部记录。
+                if not backup.exists():
+                    copy2(self.path, backup)
+            except OSError as exc:
+                raise ConfigurationError(f"无法备份测试方法库: {exc}") from exc
+            self._save_users(list(reversed(retained)))
+        return removed
+
+    def _save_users(self, users):
         YamlConfigRepository()._save_documents(self.path, lambda handle: yaml.safe_dump({"methods": users}, handle,
             allow_unicode=True, sort_keys=False))
-        return deepcopy(entry)
 
     @staticmethod
     def reference(entry):

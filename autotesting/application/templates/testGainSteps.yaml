@@ -72,7 +72,7 @@ steps:
       frequency_target: markerFrequency
     - action: set
       target: gain
-      expression: round(round(rawOutput, 3) - (point_SSPow - point_SSPathLoss), 3)
+      expression: round(round(rawOutput, 3) - (point_SSPow - point_SSPathLoss - frontAttenuation), 3)
     - action: sample
       expression: gain
       unit: dB
@@ -80,7 +80,7 @@ steps:
       metadata:
         input_frequency_hz: ${point_SSFreq * 1000000}
         output_frequency_hz: ${markerFrequency}
-        input_power_dbm: ${point_SSPow - point_SSPathLoss}
+        input_power_dbm: ${point_SSPow - point_SSPathLoss - frontAttenuation}
         output_power_dbm: ${rawOutput}
       judge: true
       parameters:

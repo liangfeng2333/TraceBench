@@ -62,9 +62,9 @@ def validate_workflow(workflow, input_values=None, scopes=None):
     module_targets = set()
     root_modules = {}
     record_keys = set()
-    runtime_values = {"analyzerOffset": 0, "measurementDelay": 0}
+    runtime_values = {"analyzerOffset": 0, "frontAttenuation": 0, "measurementDelay": 0}
     if set(runtime_values) & (set(inputs) | set(variables)):
-        raise WorkflowValidationError("", "analyzerOffset 和 measurementDelay 是只读运行参数")
+        raise WorkflowValidationError("", "analyzerOffset、frontAttenuation 和 measurementDelay 是只读运行参数")
     initial_values = {**runtime_values, **inputs, **variables}
     if workflow.get("initialization", "auto") not in {"auto", "always"}:
         raise WorkflowValidationError("", "仪器初始化策略必须是 auto 或 always")
@@ -108,6 +108,8 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                                 raise ConfigurationError(f"{field.label} 必须大于 0")
                             if field.key=="seconds" and constant<0:
                                 raise ConfigurationError("等待时间不能小于 0")
+                            if kind == "analyzer_carrier" and field.key == "seconds" and constant != 0 and not 0.001 <= constant <= 3600:
+                                raise ConfigurationError("载波搜索超时必须在 0.001～3600 秒之间")
                         expressions[field.key] = info
                     elif field.kind == "name":
                         variable_name(value)
@@ -306,7 +308,8 @@ def validate_workflow(workflow, input_values=None, scopes=None):
 
 def workflow_scope(workflow, selected_path):
     """为未完成的编辑草稿提供光标处变量；最终合法性仍由完整校验决定。"""
-    known = {"analyzerOffset": ValueType("number"), "measurementDelay": ValueType("number")}
+    known = {"analyzerOffset": ValueType("number"), "frontAttenuation": ValueType("number"),
+             "measurementDelay": ValueType("number")}
     try:
         known.update({key: value_type(value) for key, value in resolve_inputs(workflow).items()})
         known.update({spec["name"]:ValueType("data") for spec in workflow.get("inputs",[]) if spec["type"]=="table"})
@@ -440,6 +443,7 @@ class _WorkflowRunner:
         self.item = item
         self.inputs = resolve_inputs(workflow, input_values)
         self.variables = {"analyzerOffset": context.analyzer_amplitude_offset_db,
+            "frontAttenuation": context.front_attenuation_db,
             "measurementDelay": context.measurement_delay_seconds if inherit_measurement_delay else 0,
             **deepcopy(self.inputs), **deepcopy(workflow.get("variables", {}))}
         self.started = time.monotonic()

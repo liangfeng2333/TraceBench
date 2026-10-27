@@ -1,8 +1,10 @@
 """仪器连接状态及会话生命周期管理。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from ipaddress import IPv4Address
 from typing import TYPE_CHECKING, Dict, List, Optional, Protocol, Tuple, Union, cast
+
+from autotesting.domain.instrument_discovery import DiscoveredInstrument, InstrumentScanResult, InstrumentTypeProbeResult
 
 if TYPE_CHECKING:
     from drivers.agilent_e8251a import AgilentE8251A
@@ -37,11 +39,20 @@ class InstrumentConnector(Protocol):
     def connect(self, address: str) -> InstrumentSession:
         ...
 
+    def discover(self, excluded_addresses: Tuple[str, ...] = ()) -> InstrumentScanResult:
+        ...
+
+    def probe_type(self, address: str, identity: str) -> InstrumentTypeProbeResult:
+        ...
+
 
 class InstrumentDriverFactory(Protocol):
     """将底层 VISA 会话包装成具体型号或兼容指令集驱动。"""
 
     def create(self, instrument_id: str, session: InstrumentSession) -> InstrumentSession:
+        ...
+
+    def identify_role(self, response: str) -> Optional[str]:
         ...
 
 
@@ -101,6 +112,32 @@ class InstrumentConnectionService:
 
     def states(self) -> Tuple[InstrumentConnectionState, ...]:
         return tuple(self.state(item.instrument_id) for item in INSTRUMENT_DEFINITIONS)
+
+    def scan(self) -> InstrumentScanResult:
+        if self._driver_factory is None:
+            raise InstrumentConnectionError("未配置仪器类型识别器")
+        connected = tuple(state for state in self.states() if state.connected)
+        excluded = tuple(state.address for state in connected)
+        result = self._connector.discover(excluded)
+        # 已连接仪器也计入扫描结果，复用身份而不再打开或关闭其会话。
+        instruments = [DiscoveredInstrument(state.address, state.identity, state.instrument_id)
+                       for state in connected]
+        errors = list(result.errors)
+        for instrument in result.instruments:
+            try:
+                role = self._driver_factory.identify_role(instrument.identity)
+                if role:
+                    instruments.append(replace(instrument, instrument_id=role))
+                else:
+                    try:
+                        probe = self._connector.probe_type(instrument.address, instrument.identity)
+                        instruments.append(replace(instrument, instrument_id=probe.instrument_id,
+                                                   classification_note=probe.note))
+                    except Exception as exc:
+                        instruments.append(replace(instrument, classification_note=f"功能查询失败，请手动选择类型：{exc}"))
+            except Exception as exc:
+                errors.append(f"{instrument.address}：{exc}")
+        return InstrumentScanResult(tuple(instruments), tuple(errors))
 
     def connect(self, instrument_id: str, address: str) -> InstrumentConnectionState:
         definition = self._get_definition(instrument_id)

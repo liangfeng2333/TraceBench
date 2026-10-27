@@ -10,7 +10,7 @@ testProgress:
       id: builtin.testGainSteps
       name: 增益测量
       version: 3
-      sha256: ad347d68181b27581cc0a1fb067ef3c18402a399f1920b04c39f13d7589e6a18
+      sha256: 7ff3a6cf2f28da7f904773fe318dfe1fc683d8af3d667dcee154deb5d9b0bb88
     Workflow: &id001
       name: 增益测量
       variables:
@@ -86,7 +86,7 @@ testProgress:
             frequency_target: markerFrequency
           - action: set
             target: gain
-            expression: round(round(rawOutput, 3) - (point_SSPow - point_SSPathLoss),
+            expression: round(round(rawOutput, 3) - (point_SSPow - point_SSPathLoss - frontAttenuation),
               3)
           - action: sample
             expression: gain
@@ -95,7 +95,7 @@ testProgress:
             metadata:
               input_frequency_hz: ${point_SSFreq * 1000000}
               output_frequency_hz: ${markerFrequency}
-              input_power_dbm: ${point_SSPow - point_SSPathLoss}
+              input_power_dbm: ${point_SSPow - point_SSPathLoss - frontAttenuation}
               output_power_dbm: ${rawOutput}
             judge: true
             parameters:
@@ -314,7 +314,7 @@ testProgress:
       id: builtin.testGainSteps
       name: 增益测量
       version: 3
-      sha256: ad347d68181b27581cc0a1fb067ef3c18402a399f1920b04c39f13d7589e6a18
+      sha256: 7ff3a6cf2f28da7f904773fe318dfe1fc683d8af3d667dcee154deb5d9b0bb88
     Workflow: *id001
     WorkflowInputs:
       SSFreq: 1500
@@ -530,7 +530,7 @@ testProgress:
       id: builtin.testPNSteps
       name: 相位噪声
       version: 3
-      sha256: fa439a0e3de6dac350ec9185b9dd3075876ca4f253d637464e382f252ba6ce17
+      sha256: c2f2c58bb1037a7d54b0e7fea60715c9d56e9b5962b23061b4416e0310cba241
     Workflow:
       name: 相位噪声
       variables:
@@ -562,8 +562,6 @@ testProgress:
         - action: analyzer_averaging
           enabled: false
         - action: analyzer_carrier
-          seconds: '0'
-        - action: wait
           seconds: CarrierSearchTime
       - action: group
         label: 循环测量
@@ -700,12 +698,13 @@ testProgress:
         advanced: true
         minimum: 0
       - name: CarrierSearchTime
-        label: 载波搜索等待
+        label: 载波搜索超时
         type: number
         default: 18
         unit: s
         advanced: true
-        minimum: 0
+        minimum: 0.001
+        maximum: 3600
       - name: MarkerSettlingTime
         label: 标记稳定等待
         type: number

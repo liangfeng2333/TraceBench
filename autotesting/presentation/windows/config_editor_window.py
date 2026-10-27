@@ -5,6 +5,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import yaml
 from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -26,6 +27,7 @@ from autotesting.application.rf_test_steps import POWER_STATISTICS
 from autotesting.application.workflow_schema import empty_workflow
 from autotesting.application.workflow_inputs import parse_input_form
 from autotesting.presentation.windows.workflow_editor_window import WorkflowEditorDialog
+from autotesting.presentation.windows.method_library_window import MethodLibraryDialog
 from autotesting.presentation.windows.workflow_inputs_widget import WorkflowInputsWidget
 from autotesting.presentation.windows.combo_wheel_guard import ComboWheelGuard, ScrollSafeComboBox
 from autotesting.presentation.windows.list_edit_actions import ListEditActions, ListUndoHistory
@@ -33,7 +35,7 @@ from autotesting.application.workflow_editing import remap_item_references
 from autotesting.application.workflow_modules import MODULES
 from autotesting.domain.models import (
     ConfigurationError, PowerControl, ProjectConfig, ProjectInfo, TestItem,
-    SERIAL_COMMAND_KEYS, parse_serial_commands,
+    BUTTON_TEST_IDS, SERIAL_COMMAND_KEYS, parse_serial_commands,
 )
 from autotesting.presentation.generated.config_editor_ui import Ui_ConfigEditorDialog
 from autotesting.infrastructure.yaml_method_repository import TestMethodLibrary
@@ -65,7 +67,7 @@ PARAMETER_INFO = {
     "PowerStatistic": ("功耗统计方式", ""),
     "PowerChannels": ("功耗统计通道", "可单选或多选"),
     "PNOffsetsHz": ("相噪偏移频率", "Hz，逗号分隔"),
-    "CarrierSearchTime": ("载波搜索等待", "秒"),
+    "CarrierSearchTime": ("载波搜索超时", "秒"),
     "SettlingTime": ("稳定等待", "秒"),
     "ToneSpacingHz": ("双音间隔", "Hz"),
     "IMDTargetPower": ("IMD 目标功率", "dBm"),
@@ -174,6 +176,12 @@ class ConfigEditorDialog(QDialog):
             button.addAction(self.list_actions.actions['undo'])
         self.ui.itemList.itemSelectionChanged.connect(self._update_list_actions)
         self.method_library = method_library or TestMethodLibrary()
+        self.method_library.deduplicate()
+        self.manage_methods_button = QPushButton("管理自定义方法…", self)
+        self.manage_methods_button.clicked.connect(self.manage_methods)
+        self.manage_methods_button.setSizePolicy(self.ui.editWorkflowButton.sizePolicy())
+        self.ui.stepControlsLayout.insertWidget(
+            self.ui.stepControlsLayout.indexOf(self.ui.editWorkflowButton), self.manage_methods_button)
         self._method_entries = {}
         self._forms: Dict[str, Dict[str, object]] = {}
         for prefix in ("powerOn", "powerOff"):
@@ -203,6 +211,7 @@ class ConfigEditorDialog(QDialog):
         self._reload_methods()
         for item in config.test_items:
             self._forms[item.item_id] = {
+                "method_id": (item.parameters.get("WorkflowMethod") or {}).get("id"),
                 "name": item.name,
                 "step": item.step,
                 "default_selected": item.default_selected,
@@ -236,14 +245,31 @@ class ConfigEditorDialog(QDialog):
             self._show_form(None)
         self._update_list_actions()
 
-    def _insert_list_item(self, item_id: str, row: Optional[int] = None) -> None:
+    def _insert_list_item(self, item_id: str, row: Optional[int] = None) -> QListWidgetItem:
         label = self._forms[item_id]["name"]
         item = QListWidgetItem(f"{label} [{item_id}]")
         item.setData(Qt.ItemDataRole.UserRole, item_id)
-        if row is None:
-            self.ui.itemList.addItem(item)
+        ids = [str(self.ui.itemList.item(index).data(Qt.ItemDataRole.UserRole))
+               for index in range(self.ui.itemList.count())]
+        normal_count = sum(key not in BUTTON_TEST_IDS for key in ids)
+        if item_id in BUTTON_TEST_IDS:
+            row = normal_count + sum(key in BUTTON_TEST_IDS and key < item_id for key in ids)
+            item.setText(f"{label} [{item_id} · 按钮测试]")
+            item.setForeground(QColor("#2563eb"))
+            font = item.font()
+            font.setBold(True)
+            item.setFont(font)
+            item.setToolTip("固定排列在列表末尾，仅通过主窗口对应按钮执行；不写入表格或保存结果。")
         else:
-            self.ui.itemList.insertItem(row, item)
+            row = normal_count if row is None else min(row, normal_count)
+        self.ui.itemList.insertItem(row, item)
+        return item
+
+    def _can_move_item(self, direction: int) -> bool:
+        row = self.ui.itemList.currentRow()
+        target = row + direction
+        return (self._selected_id() not in BUTTON_TEST_IDS and 0 <= target < self.ui.itemList.count()
+                and self.ui.itemList.item(target).data(Qt.ItemDataRole.UserRole) not in BUTTON_TEST_IDS)
 
     def _selected_id(self) -> Optional[str]:
         item = self.ui.itemList.currentItem()
@@ -288,13 +314,15 @@ class ConfigEditorDialog(QDialog):
         self.ui.deleteParameterButton.setEnabled(enabled)
         self.ui.copyItemButton.setEnabled(enabled)
         self.ui.deleteItemButton.setEnabled(enabled)
-        self.ui.moveUpButton.setEnabled(enabled and self.ui.itemList.currentRow() > 0)
-        self.ui.moveDownButton.setEnabled(enabled and self.ui.itemList.currentRow() < self.ui.itemList.count() - 1)
+        self.ui.moveUpButton.setEnabled(enabled and self._can_move_item(-1))
+        self.ui.moveDownButton.setEnabled(enabled and self._can_move_item(1))
         self.ui.itemIdEdit.setText(item_id or "")
         form = self._forms.get(item_id) if item_id else None
         self.ui.itemNameEdit.setText(str(form["name"]) if form else "")
         self.ui.defaultSelectedCheckBox.setChecked(bool(form["default_selected"]) if form else True)
         self.ui.pauseOnFailureCheckBox.setChecked(bool(form["pause_on_failure"]) if form else True)
+        self.ui.defaultSelectedCheckBox.setEnabled(item_id not in BUTTON_TEST_IDS)
+        self.ui.pauseOnFailureCheckBox.setEnabled(item_id not in BUTTON_TEST_IDS)
         for key, prefix in (("PowerOn", "powerOn"), ("PowerOff", "powerOff")):
             control = form[key] if form else PowerControl().to_mapping()
             getattr(self.ui, f"{prefix}CheckBox").setChecked(control["Enabled"])
@@ -339,8 +367,8 @@ class ConfigEditorDialog(QDialog):
         self.paste_item_button.setEnabled(bool(self._item_clipboard))
         current = self.ui.itemList.currentItem()
         single = count == 1 and current is not None and current.isSelected()
-        self.ui.moveUpButton.setEnabled(single and self.ui.itemList.currentRow() > 0)
-        self.ui.moveDownButton.setEnabled(single and self.ui.itemList.currentRow() < self.ui.itemList.count() - 1)
+        self.ui.moveUpButton.setEnabled(single and self._can_move_item(-1))
+        self.ui.moveDownButton.setEnabled(single and self._can_move_item(1))
         self.ui.itemsLabel.setText(f'测试项目（已选中 {count} 项；右侧编辑当前项）')
 
     def _item_state(self):
@@ -490,8 +518,9 @@ class ConfigEditorDialog(QDialog):
             button = self.ui.parameterTable.cellWidget(self.ui.parameterTable.rowCount() - 1, 1)
         reference = next((self.ui.parameterTable.cellWidget(row, 1).method_reference for row in range(self.ui.parameterTable.rowCount())
                           if self.ui.parameterTable.item(row, 0).data(Qt.ItemDataRole.UserRole) == "WorkflowMethod"), None)
+        method_id = reference["id"] if reference else self._forms[self._selected_id()].get("method_id")
         dialog = WorkflowEditorDialog(button.workflow if isinstance(button.workflow, dict) else None, self,
-            method_library=self.method_library, method_id=reference["id"] if reference and any(entry["id"] == reference["id"] for entry in self.method_library.entries()) else None,
+            method_library=self.method_library, method_id=method_id if any(entry["id"] == method_id for entry in self.method_library.entries()) else None,
             references=[(key,form.get("name",key)) for key,form in self._forms.items() if key!=self._selected_id()])
         outcome = dialog.exec()
         self._loading = True
@@ -509,9 +538,11 @@ class ConfigEditorDialog(QDialog):
                 if self.ui.parameterTable.item(row, 0).data(Qt.ItemDataRole.UserRole) == "WorkflowMethod":
                     self.ui.parameterTable.removeRow(row)
             self._loading = True
-            self._reload_methods()
             if reference:
                 self._append_parameter("WorkflowMethod", reference)
+            self._forms[self._selected_id()]["method_id"] = dialog.method_id
+            self._capture_form(self._selected_id())
+            self._reload_methods()
             index = self.ui.stepCombo.findData(self._method_key(reference) if reference else "testWorkflowSteps")
             self.ui.stepCombo.setCurrentIndex(index)
             self._loading = False
@@ -522,14 +553,51 @@ class ConfigEditorDialog(QDialog):
         return f"method:{entry['id']}:{entry['version']}"
 
     def _reload_methods(self):
-        for entry in self.method_library.entries():
-            key = self._method_key(entry)
-            self._method_entries[key] = entry
-            if self.ui.stepCombo.findData(key) < 0:
-                self.ui.stepCombo.addItem(f"{entry['name']} · v{entry['version']}（方法库）", key)
+        entries = self.method_library.entries()
+        latest = {}
+        for entry in entries:
+            if entry["id"] not in latest or entry["version"] > latest[entry["id"]]["version"]:
+                latest[entry["id"]] = entry
+        selected = self.ui.stepCombo.currentData()
+        blocked = self.ui.stepCombo.blockSignals(True)
+        try:
+            for index in range(self.ui.stepCombo.count() - 1, -1, -1):
+                if str(self.ui.stepCombo.itemData(index)).startswith("method:"):
+                    self.ui.stepCombo.removeItem(index)
+            self._method_entries = {}
+            for entry in latest.values():
+                key = self._method_key(entry)
+                self._method_entries[key] = entry
+                collides = sum(other["name"] == entry["name"] for other in latest.values()) > 1
+                suffix = f" [{entry['id'][:8]}]" if collides else ""
+                self.ui.stepCombo.addItem(f"{entry['name']}{suffix} · v{entry['version']}（方法库）", key)
+            # 旧版本、已清理或已删除的方法仍能通过项目快照使用。
+            for form in self._forms.values():
+                params = dict(form["params"])
+                reference = self._parse_value("WorkflowMethod", params["WorkflowMethod"]) if "WorkflowMethod" in params else None
+                if reference and self._method_key(reference) not in self._method_entries:
+                    key = self._method_key(reference)
+                    self._method_entries[key] = {**reference, "workflow": self._parse_value("Workflow", params["Workflow"])}
+                    self.ui.stepCombo.addItem(f"{reference['name']} · v{reference['version']}（项目快照）", key)
+            index = self.ui.stepCombo.findData(selected)
+            if index < 0:
+                index = self.ui.stepCombo.findData("testWorkflowSteps")
+            self.ui.stepCombo.setCurrentIndex(index)
+        finally:
+            self.ui.stepCombo.blockSignals(blocked)
+
+    def manage_methods(self):
+        item_id = self._selected_id()
+        if item_id:
+            self._capture_form(item_id)
+        dialog = MethodLibraryDialog(self.method_library, self)
+        dialog.exec()
+        self._reload_methods()
+        self._show_form(item_id)
 
     def apply_method(self, entry):
         """应用固定版本快照，实际参数仍由当前测试项单独保存。"""
+        self._forms[self._selected_id()]["method_id"] = entry["id"]
         retained = [(str(self.ui.parameterTable.item(row, 0).data(Qt.ItemDataRole.UserRole)), self._parameter_value(row))
                     for row in range(self.ui.parameterTable.rowCount())
                     if self.ui.parameterTable.item(row, 0).data(Qt.ItemDataRole.UserRole) in SERIAL_COMMAND_KEYS]
@@ -601,7 +669,9 @@ class ConfigEditorDialog(QDialog):
     def _update_current_label(self, value: str) -> None:
         if self._loading or self._selected_id() is None:
             return
-        self.ui.itemList.currentItem().setText(f"{value} [{self._selected_id()}]")
+        item_id = self._selected_id()
+        suffix = f"{item_id} · 按钮测试" if item_id in BUTTON_TEST_IDS else item_id
+        self.ui.itemList.currentItem().setText(f"{value} [{suffix}]")
 
     def _step_changed(self, _index: int) -> None:
         if self._loading or self._selected_id() is None:
@@ -654,8 +724,8 @@ class ConfigEditorDialog(QDialog):
             "explicit_option_keys": set(),
             "params": [(key, "") for key in NEW_ITEM_PARAMETERS.get(step, ())],
         }
-        self._insert_list_item(item_id)
-        self.ui.itemList.setCurrentRow(self.ui.itemList.count() - 1)
+        item = self._insert_list_item(item_id)
+        self.ui.itemList.setCurrentItem(item, QItemSelectionModel.SelectionFlag.ClearAndSelect)
         if entry:
             self.ui.stepCombo.setCurrentIndex(self.ui.stepCombo.findData(self._method_key(entry)))
         self._remember_item_edit('新增测试项', before)
@@ -734,13 +804,14 @@ class ConfigEditorDialog(QDialog):
         row = self.ui.itemList.currentRow() + 1 if current else self.ui.itemList.count()
         before = self._item_state()
         self._loading = True
+        pasted_items = []
         for offset, (key, form) in enumerate(added):
             self._forms[key] = form
-            self._insert_list_item(key, row + offset)
+            pasted_items.append(self._insert_list_item(key, row + offset))
         self.ui.itemList.clearSelection()
-        self.ui.itemList.setCurrentRow(row + len(added) - 1, QItemSelectionModel.SelectionFlag.NoUpdate)
-        for offset in range(len(added)):
-            self.ui.itemList.item(row + offset).setSelected(True)
+        self.ui.itemList.setCurrentItem(pasted_items[-1], QItemSelectionModel.SelectionFlag.NoUpdate)
+        for item in pasted_items:
+            item.setSelected(True)
         if clipboard['cut']:
             self._item_clipboard = None
         self._loading = False
@@ -772,7 +843,7 @@ class ConfigEditorDialog(QDialog):
             return
         row = self.ui.itemList.currentRow()
         target = row + direction
-        if not 0 <= target < self.ui.itemList.count():
+        if not self._can_move_item(direction):
             return
         before = self._item_state()
         selected = self._selected_id()
@@ -788,15 +859,33 @@ class ConfigEditorDialog(QDialog):
     def add_parameter(self) -> None:
         if self._selected_id() is None:
             return
+        selected = self.ui.stepCombo.currentData()
+        is_workflow = selected == "testWorkflowSteps" or selected in self._method_entries
+        allowed = set(PARAMETER_INFO) - STRUCTURED_PARAMETER_KEYS
+        if is_workflow:
+            allowed = {"InstrumentInitialization", *SERIAL_COMMAND_KEYS}
+            workflow = next((self.ui.parameterTable.cellWidget(row, 1).workflow
+                for row in range(self.ui.parameterTable.rowCount())
+                if self.ui.parameterTable.item(row, 0).data(Qt.ItemDataRole.UserRole) == "Workflow"), {})
+            steps = workflow.get("steps", []) if isinstance(workflow, dict) else []
+            # 完整结果已在流程内部判定；只有数值输出接受测试项级别的门限。
+            if steps and steps[-1].get("action") == "output":
+                allowed.update({"idealValue", "LimitMode", "LowerLimit", "UpperLimit"})
         present = {
             str(self.ui.parameterTable.item(row, 0).data(Qt.ItemDataRole.UserRole))
             for row in range(self.ui.parameterTable.rowCount())
         }
         choices = [
             f"{name} ({key})" for key, (name, _unit) in PARAMETER_INFO.items()
-            if key not in present and key != "WorkflowMethod"
-        ] + ["自定义参数..."]
-        choice, accepted = QInputDialog.getItem(self, "添加参数", "选择参数", choices, 0, False)
+            if key in allowed and key not in present
+        ]
+        if not is_workflow:
+            choices.append("自定义参数...")
+        if not choices:
+            QMessageBox.information(self, "添加参数", "当前可用参数已全部添加。测量参数请在“编辑流程”的输入参数中配置。")
+            return
+        prompt = "选择参数（测量参数请在流程输入中配置）" if is_workflow else "选择参数"
+        choice, accepted = QInputDialog.getItem(self, "添加参数", prompt, choices, 0, False)
         if not accepted:
             return
         if choice == "自定义参数...":
@@ -806,7 +895,7 @@ class ConfigEditorDialog(QDialog):
             key = key.strip()
         else:
             key = choice.rsplit(" (", 1)[1][:-1]
-        if not key or key in present or key in {"name", "steps", "WorkflowMethod", *ITEM_OPTION_KEYS}:
+        if not key or key in present or key in {"name", "steps", *STRUCTURED_PARAMETER_KEYS, *ITEM_OPTION_KEYS}:
             QMessageBox.warning(self, "添加参数", "参数键名为空、重复或由基本信息栏管理")
             return
         self._append_parameter(key, "")

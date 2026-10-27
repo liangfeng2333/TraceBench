@@ -12,15 +12,94 @@ from autotesting.application.workflow_schema import new_action
 from autotesting.application.workflow_test_step import WorkflowTestStep, validate_workflow
 from autotesting.application.rf_test_steps import GainTestStep, TestExecutionContext, TestExecutionError
 from autotesting.domain.models import ConfigurationError, TestItem
-from drivers.scpi_instrument import SpectrumMarker
+from drivers.scpi_instrument import InstrumentDriverError, SpectrumMarker
 from tests.test_workflow_methods import provider, previous_results
 from tests.test_workflow_test_step import item
 
 
 class FlowTemplateTest(unittest.TestCase):
+    def test_front_attenuation_affects_only_gain_and_rear_compensates_analyzer(self):
+        for method, inputs in (("testGainSteps", {}), ("testIMDSteps", {"SSStopPow": -40}),
+                               ("testPowerSteps", {"SSStopPow": -40})):
+            values = []
+            for front in (0, 10):
+                with self.subTest(method=method, front=front):
+                    instruments = provider()
+                    analyzer = instruments.spectrum_analyzer.return_value
+                    offset = [0]
+                    analyzer.set_amplitude_offset_db.side_effect = lambda value: offset.__setitem__(0, value)
+                    analyzer.peak_marker.side_effect = lambda: SpectrumMarker(29e9, -5 + offset[0])
+                    result = WorkflowTestStep().execute(
+                        item(module_template(method), WorkflowInputs=inputs), TestExecutionContext(
+                            instruments, front_attenuation_db=front, analyzer_amplitude_offset_db=20,
+                            sleep=lambda _: None))
+                    values.append(result.value)
+                    self.assertTrue(all(call.args == (20,) for call in analyzer.set_amplitude_offset_db.call_args_list))
+                    self.assertGreater(analyzer.set_amplitude_offset_db.call_count, 0)
+                    if method == "testGainSteps":
+                        self.assertEqual(-40 - front, result.measurements[0].metadata["input_power_dbm"])
+                    elif method == "testPowerSteps":
+                        self.assertEqual(15, result.value)
+            self.assertEqual([55, 65] if method == "testGainSteps" else [values[0], values[0]], values)
+
     def execute(self, workflow, values=None, instruments=None):
         return WorkflowTestStep().execute(item(workflow, WorkflowInputs=values or {}), TestExecutionContext(
             instruments or provider(), results_by_id=previous_results(), sleep=lambda _: None))
+
+    def test_phase_noise_uses_configured_search_timeout_without_fixed_sleep(self):
+        instruments = provider()
+        waits = []
+        result = WorkflowTestStep().execute(item(module_template('testPNSteps'),
+            WorkflowInputs={'CarrierSearchTime': 2.5}),
+            TestExecutionContext(instruments, sleep=waits.append))
+        call = instruments.spectrum_analyzer.return_value.search_phase_noise_carrier.call_args
+        self.assertEqual(2.5, call.kwargs['timeout_seconds'])
+        self.assertTrue(callable(call.kwargs['check_cancelled']))
+        self.assertNotIn(2.5, waits)
+        trace = next(r for r in result.metadata['workflow_trace'] if r['action'] == 'analyzer_carrier')
+        self.assertIn('载波搜索完成', trace['detail'])
+        self.assertIn('耗时', trace['detail'])
+
+    def test_phase_noise_search_failure_stops_readings_and_closes_rf(self):
+        instruments = provider()
+        analyzer = instruments.spectrum_analyzer.return_value
+        analyzer.search_phase_noise_carrier.side_effect = InstrumentDriverError('载波搜索超时，未收到仪器完成确认')
+        with self.assertRaisesRegex(TestExecutionError, '载波搜索超时') as caught:
+            self.execute(module_template('testPNSteps'), instruments=instruments)
+        analyzer.position_phase_noise_marker.assert_not_called()
+        analyzer.read_phase_noise_marker.assert_not_called()
+        analyzer.select_spectrum_analyzer.assert_called_once()
+        instruments.signal_source.return_value.set_output.assert_called_with(False)
+        self.assertEqual((), caught.exception.workflow_measurements)
+
+    def test_phase_noise_search_timeout_is_limited_by_workflow_deadline(self):
+        workflow = module_template('testPNSteps')
+        workflow['timeout_seconds'] = 1
+        instruments = provider()
+        self.execute(workflow, {'CarrierSearchTime': 18}, instruments)
+        timeout = instruments.spectrum_analyzer.return_value.search_phase_noise_carrier.call_args.kwargs['timeout_seconds']
+        self.assertGreater(timeout, 0)
+        self.assertLessEqual(timeout, 1)
+
+    def test_old_carrier_action_with_zero_uses_default_timeout(self):
+        workflow = module_template('testPNSteps')
+        search = next(n for n in walk_nodes(workflow) if n['action'] == 'analyzer_carrier')
+        search['seconds'] = '0'
+        instruments = provider()
+        self.execute(workflow, instruments=instruments)
+        timeout = instruments.spectrum_analyzer.return_value.search_phase_noise_carrier.call_args.kwargs['timeout_seconds']
+        self.assertEqual(18, timeout)
+
+    def test_carrier_action_rejects_invalid_timeout_before_instrument_access(self):
+        for timeout in ('-1', '0.0001', '3601'):
+            with self.subTest(timeout=timeout):
+                workflow = module_template('testPNSteps')
+                search = next(n for n in walk_nodes(workflow) if n['action'] == 'analyzer_carrier')
+                search['seconds'] = timeout
+                instruments = provider()
+                with self.assertRaises(ConfigurationError):
+                    validate_workflow(workflow)
+                self.assertEqual([], instruments.mock_calls)
 
     def test_six_portable_snapshots_run_without_calling_legacy_execute(self):
         entries = builtin_methods()

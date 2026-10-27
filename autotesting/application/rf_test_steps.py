@@ -68,7 +68,9 @@ class SpectrumAnalyzer(Protocol):
 
     def set_phase_noise_averaging(self, enabled: bool) -> None: ...
 
-    def search_phase_noise_carrier(self) -> None: ...
+    def search_phase_noise_carrier(
+        self, timeout_seconds: float = 18.0, *, check_cancelled: Optional[Callable[[], None]] = None,
+    ) -> None: ...
 
     def phase_noise_marker_at(self, offset_hz: float, marker: int = 1) -> float: ...
 
@@ -153,6 +155,7 @@ class TestExecutionContext:
     on_workflow_event: Optional[Callable[[Dict[str, Any]], None]] = None
     deadline: Optional[float] = None
     on_measurement: Optional[Callable[[MeasurementPoint], None]] = None
+    front_attenuation_db: float = 0.0
 
     def record_measurement(self, point):
         if self.on_measurement is not None:
@@ -625,7 +628,7 @@ class PhaseNoiseTestStep:
         parameters.non_negative("SettlingTime", 0.1)
         parameters.non_negative("PhaseNoiseApplicationTime", 0.1)
         parameters.non_negative("PhaseNoiseConfigTime", 0.2)
-        parameters.non_negative("CarrierSearchTime", 18.0)
+        parameters.positive("CarrierSearchTime", 18.0)
         parameters.non_negative("MarkerSettlingTime", 0.05)
 
     def execute(self, item: TestItem, context: TestExecutionContext) -> TestResult:

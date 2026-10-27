@@ -35,7 +35,7 @@ INSTRUMENT_STEPS = {
     "analyzer_delta": ("采集 Delta 差值", "spectrum_analyzer", "delta_marker_at_offset", [("value", "频率偏移", "expression", "1000000", "Hz", 1)]),
 }
 READINGS = {"analyzer_peak", "analyzer_delta", "analyzer_marker_read"}
-WAITING = {"source_preset", "analyzer_preset", "source_multitone", "analyzer_phase_noise", "analyzer_log_plot", "analyzer_carrier"}
+WAITING = {"source_preset", "analyzer_preset", "source_multitone", "analyzer_phase_noise", "analyzer_log_plot"}
 
 
 def execute_instrument(runner, node, record):
@@ -60,6 +60,24 @@ def execute_instrument(runner, node, record):
     seconds = runner.number(node, "seconds") if node["action"] in WAITING else 0
     if seconds < 0:
         raise ConfigurationError("等待时间不能小于 0")
+    if node["action"] == "analyzer_carrier":
+        timeout = runner.number(node, "seconds")
+        if timeout != 0 and not 0.001 <= timeout <= 3600:
+            raise ConfigurationError("载波搜索超时必须在 0.001～3600 秒之间")
+        # 兼容旧流程中 seconds=0（搜索与固定等待拆分）的动作。
+        timeout = timeout or 18.0
+        runner.check()
+        timeout = min(timeout, runner.deadline - runner.now())
+        if timeout < 0.001:
+            from autotesting.application.rf_test_steps import TestExecutionError
+            raise TestExecutionError("流程执行即将超时，无法等待载波搜索完成")
+        started = runner.now()
+        device = runner.context.require_spectrum_analyzer()
+        runner.touched_instruments.add(device_id)
+        device.search_phase_noise_carrier(timeout_seconds=timeout, check_cancelled=runner.check)
+        runner.check()
+        record["detail"] = f"载波搜索完成，耗时 {runner.now() - started:.3f} s（超时上限 {timeout:g} s）"
+        return
     device = getattr(runner.context, "require_" + device_id)()
     runner.touched_instruments.add(device_id)
     if device_id == "signal_source":
@@ -87,7 +105,7 @@ def execute_instrument(runner, node, record):
     if method == "preset":
         runner.initialization_changed = getattr(runner,"initialization_changed",False) or result is not False
     changed = runner.initialization_changed if method == "preset" else result is not False
-    if seconds and (node["action"] == "analyzer_carrier" or changed):
+    if seconds and changed:
         runner.context.sleep(min(seconds, max(0., runner.deadline - runner.now())))
         runner.check()
         if method == "preset": runner.initialization_changed=False

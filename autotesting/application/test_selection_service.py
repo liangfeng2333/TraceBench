@@ -25,13 +25,14 @@ class TestSelectionService:
         self._config = config
         self._selected_ids = [
             item.item_id for item in config.test_items
-            if select_all is True or (select_all is None and item.default_selected)
+            if not item.is_button_test and (select_all is True or (select_all is None and item.default_selected))
         ]
 
     def all_items(self) -> List[TestItem]:
         if self._config is None:
             return []
-        return [TestItem(item.item_id, deepcopy(item.parameters)) for item in self._config.test_items]
+        items = [TestItem(item.item_id, deepcopy(item.parameters)) for item in self._config.test_items]
+        return sorted(items, key=lambda item: (item.is_button_test, item.item_id if item.is_button_test else ""))
 
     def selected_items(self) -> List[TestItem]:
         items_by_id = {item.item_id: item for item in self.all_items()}
@@ -53,7 +54,8 @@ class TestSelectionService:
         unknown_ids = sorted(set(requested).difference(all_ids))
         if unknown_ids:
             raise ConfigurationError(f"项目中不存在测试项: {', '.join(unknown_ids)}")
-        self._selected_ids = requested
+        buttons = {item.item_id for item in self.all_items() if item.is_button_test}
+        self._selected_ids = [item_id for item_id in requested if item_id not in buttons]
 
     def add(self, item_ids: Iterable[str]) -> None:
         self.set_selected([*self._selected_ids, *item_ids])

@@ -71,7 +71,10 @@ class FakeSpectrumAnalyzer:
     def set_phase_noise_averaging(self, enabled) -> None:
         self.calls.append(("phase_noise_average", enabled))
 
-    def search_phase_noise_carrier(self) -> None:
+    def search_phase_noise_carrier(self, timeout_seconds=18.0, *, check_cancelled=None) -> None:
+        if check_cancelled is not None:
+            check_cancelled()
+        self.carrier_search_timeout = timeout_seconds
         self.calls.append(("carrier_search",))
 
     def phase_noise_marker_at(self, offset_hz, marker=1):
@@ -371,7 +374,8 @@ class RfTestStepsTest(unittest.TestCase):
         self.assertIn(("phase_noise_position", 1000.0, 1), analyzer.calls)
         self.assertIn(("phase_noise_read", 1), analyzer.calls)
         self.assertEqual(("select",), analyzer.calls[-1])
-        self.assertEqual([0.1, 0.1, 0.2, 18.0, 1.3, 1.3], waits)
+        self.assertEqual(18.0, analyzer.carrier_search_timeout)
+        self.assertEqual([0.1, 0.1, 0.2, 1.3, 1.3], waits)
 
     def test_phase_noise_rejects_offset_and_limit_count_mismatch(self) -> None:
         test_item = item(

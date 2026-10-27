@@ -6,7 +6,7 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>523</width>
+    <width>620</width>
     <height>143</height>
    </rect>
   </property>
@@ -15,49 +15,69 @@
   </property>
   <layout class="QVBoxLayout" name="verticalLayout_3">
    <item>
-    <layout class="QHBoxLayout" name="horizontalLayout">
-     <item>
-      <layout class="QVBoxLayout" name="verticalLayout">
-       <item>
+    <layout class="QGridLayout" name="instrumentGrid">
+       <item row="0" column="0">
         <widget class="QCheckBox" name="CBSS">
          <property name="text">
           <string>信号源</string>
          </property>
         </widget>
        </item>
-       <item>
+       <item row="1" column="0">
         <widget class="QCheckBox" name="CBSA">
          <property name="text">
           <string>频谱仪</string>
          </property>
         </widget>
        </item>
-       <item>
+       <item row="2" column="0">
         <widget class="QCheckBox" name="CBPS">
          <property name="text">
           <string>电源</string>
          </property>
         </widget>
        </item>
-      </layout>
-     </item>
-     <item>
-      <layout class="QVBoxLayout" name="verticalLayout_2">
-       <item>
+       <item row="0" column="1">
         <widget class="QLineEdit" name="LESS"/>
        </item>
-       <item>
+       <item row="1" column="1">
         <widget class="QLineEdit" name="LESA"/>
        </item>
-       <item>
+       <item row="2" column="1">
         <widget class="QLineEdit" name="LEPS"/>
        </item>
-      </layout>
-     </item>
+       <item row="0" column="2">
+        <widget class="QLabel" name="ModelSS">
+         <property name="minimumSize"><size><width>110</width><height>0</height></size></property>
+         <property name="text"><string>未识别</string></property>
+         <property name="textFormat"><enum>Qt::PlainText</enum></property>
+        </widget>
+       </item>
+       <item row="1" column="2">
+        <widget class="QLabel" name="ModelSA">
+         <property name="minimumSize"><size><width>110</width><height>0</height></size></property>
+         <property name="text"><string>未识别</string></property>
+         <property name="textFormat"><enum>Qt::PlainText</enum></property>
+        </widget>
+       </item>
+       <item row="2" column="2">
+        <widget class="QLabel" name="ModelPS">
+         <property name="minimumSize"><size><width>110</width><height>0</height></size></property>
+         <property name="text"><string>未识别</string></property>
+         <property name="textFormat"><enum>Qt::PlainText</enum></property>
+        </widget>
+       </item>
     </layout>
    </item>
    <item>
     <layout class="QHBoxLayout" name="horizontalLayout_2">
+     <item>
+      <widget class="QPushButton" name="BTscan">
+       <property name="text">
+        <string>扫描仪器</string>
+       </property>
+      </widget>
+     </item>
      <item>
       <widget class="QPushButton" name="BTconnect">
        <property name="text">
@@ -80,6 +100,12 @@
       </widget>
      </item>
     </layout>
+   </item>
+   <item>
+    <widget class="QLabel" name="scanStatus">
+     <property name="text"><string/></property>
+     <property name="wordWrap"><bool>true</bool></property>
+    </widget>
    </item>
   </layout>
  </widget>

@@ -31,6 +31,16 @@ def item(workflow, **parameters):
 
 
 class WorkflowTest(unittest.TestCase):
+    def test_front_attenuation_runtime_value_is_read_only(self):
+        workflow = flow([action("output", expression="frontAttenuation + analyzerOffset")])
+        result = WorkflowTestStep().execute(item(workflow), TestExecutionContext(
+            None, front_attenuation_db=10, analyzer_amplitude_offset_db=20))
+        self.assertEqual(30, result.value)
+        with self.assertRaises(ConfigurationError):
+            validate_workflow(flow([action("output")], {"frontAttenuation": 5}))
+        with self.assertRaises(ConfigurationError):
+            validate_workflow(flow([action("set", target="frontAttenuation", expression="5"), action("output")]))
+
     def setUp(self):
         self.provider = Mock()
         self.context = TestExecutionContext(self.provider, sleep=lambda _seconds: None)
