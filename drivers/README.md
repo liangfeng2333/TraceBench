@@ -10,6 +10,8 @@
 `TCPIP0::<IP>::inst0::INSTR`，再通过 PyVISA 默认后端建立会话。环境中需要安装
 NI-VISA 或 Keysight IO Libraries 等 VISA 实现，且其位数必须与 Python 一致。
 
+测试会话通过 VISA `control_ren` 进入远控、恢复 Local，不关闭连接、不发送复位或输出开关命令。后端不支持时只记录提示，不中断测试。Agilent/Keysight X 系列、PSA/ESA 频谱仪通过 `CAL:AUTO?` 保存原模式，使用 `CAL:AUTO OFF` 暂停自动校准；结束时按原模式写回并回读核对，随后才切回 Local。保留仪器返回的模式枚举，不强制转换成开/关。未知厂商的兼容频谱仪以及未实现校准控制协议的信号源、电源，不发送猜测的校准命令。
+
 扫描先用 `SupportedInstrumentDriverFactory.identify_role()` 匹配型号。未知型号由
 `PyVisaInstrumentConnector.probe_type()` 和 `scpi_type_probe.py` 组合查询辅助分类：
 信号源需频率、功率均有效；频谱仪需中心频率、频宽、参考电平均有效；电源需同一

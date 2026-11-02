@@ -162,6 +162,30 @@ class ScpiInstrument:
             errors.append(response)
         return tuple(errors)
 
+    def get_auto_calibration_mode(self) -> Optional[str]:
+        """无自动校准控制协议的型号返回 None，不发送探测指令。"""
+        return None
+
+    def return_to_local(self) -> None:
+        """通过 VISA 恢复本地面板，不关闭会话或改变输出。"""
+        from pyvisa.constants import RENLineOperation
+        self._control_remote_state(RENLineOperation.deassert_gtl, "恢复 Local")
+
+    def enter_remote(self) -> None:
+        """Local 之后再次测试时重新启用远程控制。"""
+        from pyvisa.constants import RENLineOperation
+        self._control_remote_state(RENLineOperation.asrt_address, "进入远程控制")
+
+    def _control_remote_state(self, mode, operation: str) -> None:
+        with self._io_lock:
+            control = getattr(self._resource, "control_ren", None)
+            if not callable(control):
+                raise InstrumentDriverError(f"{self.MODEL} 当前 VISA 会话不支持{operation}")
+            try:
+                control(mode)
+            except Exception as exc:
+                raise InstrumentDriverError(f"{self.MODEL} {operation}失败: {exc}") from exc
+
     def close(self) -> None:
         with self._io_lock:
             try:

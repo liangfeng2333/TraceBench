@@ -29,6 +29,9 @@ class VisaResource(Protocol):
     def query(self, message: str) -> str:
         ...
 
+    def query_binary_values(self, message: str, **kwargs: Any) -> Any:
+        ...
+
     def close(self) -> None:
         ...
 

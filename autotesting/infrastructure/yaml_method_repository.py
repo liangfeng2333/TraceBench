@@ -19,32 +19,77 @@ class TestMethodLibrary:
         self.path = Path(path) if path is not None else data_directory() / "test_methods_v3.yaml"
 
     def entries(self):
-        users = []
-        if self.path.exists():
-            try:
-                data = yaml.safe_load(self.path.read_text(encoding="utf-8"))
-                users = data["methods"]
-                if not isinstance(users, list):
-                    raise ValueError("methods 必须是列表")
-                seen = set()
-                for entry in users:
-                    if (not isinstance(entry, dict) or not isinstance(entry.get("id"), str)
-                            or entry["id"].startswith("builtin.") or type(entry.get("version")) is not int or entry["version"] < 1
-                            or not isinstance(entry.get("name"), str) or not entry["name"].strip()):
-                        raise ValueError("方法记录格式错误")
-                    key = (entry["id"], entry["version"])
-                    if key in seen:
-                        raise ValueError("方法版本重复")
-                    seen.add(key)
-                    validate_workflow(entry["workflow"])
-                    if entry.get("sha256") != workflow_digest(entry["workflow"]):
-                        raise ValueError("方法内容校验失败")
-            except (OSError, yaml.YAMLError, KeyError, TypeError, ValueError) as exc:
-                raise ConfigurationError(f"无法读取测试方法库: {exc}") from exc
+        users = self._read_users(self.path) if self.path.exists() else []
         result = builtin_methods() + deepcopy(users)
         for entry in result:
             entry["sha256"] = workflow_digest(entry["workflow"])
         return result
+
+    @staticmethod
+    def _read_users(path):
+        """本机方法库与交换文件使用相同校验，整份通过后才允许合并。"""
+        try:
+            data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or "methods" not in data:
+                raise ValueError("请选择方法库 YAML 文件（顶层必须包含 methods），项目配置请在主窗口导入")
+            users = data["methods"]
+            if not isinstance(users, list):
+                raise ValueError("methods 必须是列表")
+            seen = set()
+            for entry in users:
+                if (not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not entry["id"].strip()
+                        or entry["id"].startswith("builtin.") or entry.get("builtin")
+                        or type(entry.get("version")) is not int or entry["version"] < 1
+                        or not isinstance(entry.get("name"), str) or not entry["name"].strip()):
+                    raise ValueError("方法记录格式错误")
+                key = (entry["id"], entry["version"])
+                if key in seen:
+                    raise ValueError("方法版本重复")
+                seen.add(key)
+                validate_workflow(entry["workflow"])
+                if entry.get("sha256") != workflow_digest(entry["workflow"]):
+                    raise ValueError("方法内容校验失败")
+            return users
+        except (OSError, UnicodeError, yaml.YAMLError, KeyError, TypeError, ValueError, ConfigurationError) as exc:
+            raise ConfigurationError(f"无法读取测试方法库 {path}: {exc}") from exc
+
+    def import_file(self, path):
+        """合并方法及其版本；相同版本跳过，内容冲突时整批拒绝。"""
+        incoming = self._read_users(path)
+        users = [entry for entry in self.entries() if not entry.get("builtin")]
+        existing = {(entry["id"], entry["version"]): entry for entry in users}
+        added, skipped = [], 0
+        for entry in incoming:
+            previous = existing.get((entry["id"], entry["version"]))
+            if previous is not None:
+                if previous["sha256"] != entry["sha256"] or previous["name"] != entry["name"]:
+                    raise ConfigurationError(
+                        f"方法“{entry['name']}” [{entry['id']}] 的 v{entry['version']} 与本地版本内容冲突，"
+                        "本次导入未写入任何方法。请核对来源文件中的方法 ID、版本和内容。")
+                skipped += 1
+            else:
+                added.append(entry)
+        if added:
+            self._save_users(users + sorted(added, key=lambda entry: (entry["id"], entry["version"])))
+        return len(added), skipped
+
+    def export_file(self, path, method_ids=None):
+        """导出所选用户方法的全部版本；不改变本机方法库。"""
+        destination = Path(path)
+        if destination.resolve() == self.path.resolve() or (
+                destination.exists() and self.path.exists() and destination.samefile(self.path)):
+            raise ConfigurationError("导出文件不能覆盖当前方法库，请选择其他文件")
+        users = [entry for entry in self.entries() if not entry.get("builtin")]
+        if method_ids is not None:
+            selected = set(method_ids)
+            if not selected or selected - {entry["id"] for entry in users}:
+                raise ConfigurationError("请选择有效的自定义方法")
+            users = [entry for entry in users if entry["id"] in selected]
+        if not users:
+            raise ConfigurationError("没有可导出的自定义方法")
+        YamlConfigRepository()._save_documents(destination, lambda handle: yaml.safe_dump(
+            {"methods": users}, handle, allow_unicode=True, sort_keys=False))
+        return len(users)
 
     def publish(self, workflow, method_id=None):
         validate_workflow(workflow)

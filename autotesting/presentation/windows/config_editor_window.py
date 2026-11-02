@@ -176,7 +176,6 @@ class ConfigEditorDialog(QDialog):
             button.addAction(self.list_actions.actions['undo'])
         self.ui.itemList.itemSelectionChanged.connect(self._update_list_actions)
         self.method_library = method_library or TestMethodLibrary()
-        self.method_library.deduplicate()
         self.manage_methods_button = QPushButton("管理自定义方法…", self)
         self.manage_methods_button.clicked.connect(self.manage_methods)
         self.manage_methods_button.setSizePolicy(self.ui.editWorkflowButton.sizePolicy())
@@ -293,10 +292,12 @@ class ConfigEditorDialog(QDialog):
         form["pause_on_failure"] = self.ui.pauseOnFailureCheckBox.isChecked()
         for key, prefix in (("PowerOn", "powerOn"), ("PowerOff", "powerOff")):
             form[key] = {
+                **form[key],
                 "Enabled": getattr(self.ui, f"{prefix}CheckBox").isChecked(),
                 "Channel": getattr(self.ui, f"{prefix}ChannelCombo").currentData(),
-                "Voltage": getattr(self.ui, f"{prefix}VoltageEdit").text(),
             }
+        form["PowerOn"]["Voltage"] = self.ui.powerOnVoltageEdit.text()
+        form["PowerOn"]["Current"] = self.ui.powerOnCurrentEdit.text()
         form["params"] = [
             (
                 str(self.ui.parameterTable.item(row, 0).data(Qt.ItemDataRole.UserRole)),
@@ -328,7 +329,10 @@ class ConfigEditorDialog(QDialog):
             getattr(self.ui, f"{prefix}CheckBox").setChecked(control["Enabled"])
             combo = getattr(self.ui, f"{prefix}ChannelCombo")
             combo.setCurrentIndex(combo.findData(control["Channel"]))
-            getattr(self.ui, f"{prefix}VoltageEdit").setText(str(control["Voltage"]))
+        power_on = form["PowerOn"] if form else PowerControl().to_mapping()
+        self.ui.powerOnVoltageEdit.setText(str(power_on["Voltage"]))
+        current = power_on.get("Current")
+        self.ui.powerOnCurrentEdit.setText(str(current) if current is not None else "")
         if form:
             step = str(form["step"])
             reference = next((self._parse_value(key, value) for key, value in form["params"] if key == "WorkflowMethod"), None)
@@ -967,6 +971,15 @@ class ConfigEditorDialog(QDialog):
                     control["Voltage"] = float(control["Voltage"])
                 except (TypeError, ValueError) as exc:
                     raise ConfigurationError(f"测试项 {item_id} 的 {key} 电压必须为数值（V）") from exc
+                current = control.get("Current")
+                if isinstance(current, str) and not current.strip():
+                    current = None
+                if current is not None:
+                    try:
+                        current = float(current)
+                    except (TypeError, ValueError) as exc:
+                        raise ConfigurationError(f"测试项 {item_id} 的 {key} 限流必须为数值（A）") from exc
+                control["Current"] = current
                 parsed = PowerControl.from_mapping(control)
                 if parsed != PowerControl() or key in form["explicit_option_keys"]:
                     parameters[key] = parsed.to_mapping()

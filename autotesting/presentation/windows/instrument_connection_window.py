@@ -263,5 +263,5 @@ class InstrumentConnectionWindow(QWidget):
         ]
 
     def _show_errors(self, title: str, errors: List[str]) -> None:
-        if errors:
+        if errors and not self._close_requested:
             QMessageBox.warning(self, title, "\n".join(errors))

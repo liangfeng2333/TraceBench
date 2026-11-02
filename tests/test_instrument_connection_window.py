@@ -84,6 +84,29 @@ class InstrumentConnectionWindowTest(unittest.TestCase):
         self.assertIn("#CC0000", self.window.ui.CBSS.styleSheet())
         self.assertFalse(self.window.ui.LESS.isReadOnly())
 
+    def test_failed_disconnect_restores_controls_and_allows_reconnect(self):
+        self.service.connect("signal_source", "192.168.1.10")
+        self.service.connect("spectrum_analyzer", "192.168.1.20")
+        self.window.refresh_states()
+        self.window.ui.CBSS.setChecked(True)
+        self.window.ui.CBSA.setChecked(True)
+        with patch.object(self.service.session("signal_source"), "close", side_effect=OSError("close failed")), patch(
+            "autotesting.presentation.windows.instrument_connection_window.QMessageBox.warning"
+        ) as warning:
+            self.window.disconnect_selected()
+            wait_until(lambda: not self.window.is_busy)
+        warning.assert_called_once()
+        for checkbox, edit in ((self.window.ui.CBSS, self.window.ui.LESS), (self.window.ui.CBSA, self.window.ui.LESA)):
+            self.assertIn("#CC0000", checkbox.styleSheet())
+            self.assertTrue(checkbox.isEnabled())
+            self.assertFalse(edit.isReadOnly())
+        self.assertTrue(self.window.ui.BTconnect.isEnabled())
+        self.window.ui.LESS.setText("192.168.1.11")
+        self.window.connect_selected()
+        wait_until(lambda: not self.window.is_busy)
+        self.assertEqual("192.168.1.11", self.service.state("signal_source").address)
+        self.assertTrue(self.service.state("signal_source").connected)
+
     def test_scan_fills_addresses_by_type_without_connecting_or_changing_selection(self):
         result = InstrumentScanResult((
             DiscoveredInstrument("192.168.1.10", "Agilent,E8251A,1,1", "signal_source"),

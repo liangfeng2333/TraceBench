@@ -1,10 +1,12 @@
 """Agilent/Keysight N9020A MXA 信号分析仪驱动。"""
 
 import math
+import re
 import time
 from typing import Callable, List, Optional
 
 from drivers.pyvisa_connector import VisaResource
+from drivers.spectrum_analysis import SpectrumAnalysisMixin
 from drivers.scpi_instrument import (
     InstrumentDriverError,
     InstrumentIdentity,
@@ -15,7 +17,7 @@ from drivers.scpi_instrument import (
 )
 
 
-class KeysightN9020A(ScpiInstrument):
+class KeysightN9020A(SpectrumAnalysisMixin, ScpiInstrument):
     MODEL = "N9020A"
 
     def __init__(
@@ -24,15 +26,34 @@ class KeysightN9020A(ScpiInstrument):
         identity: Optional[InstrumentIdentity] = None,
     ) -> None:
         super().__init__(resource, identity)
+        self._trace_axes_cache = {}
 
     def select_spectrum_analyzer(self) -> None:
         self.write("INST:SEL SA")
 
+    def get_auto_calibration_mode(self) -> Optional[str]:
+        from drivers.instrument_profiles import spectrum_family
+        if self._identity is not None and spectrum_family(self._identity) is None:
+            return None
+        value = self.query("CAL:AUTO?").strip().upper()
+        value = {"0": "OFF", "1": "ON"}.get(value, value)
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]*", value):
+            raise InstrumentDriverError(f"无法读取 {self.MODEL} 自动校准模式: {value!r}")
+        return value
+
+    def set_auto_calibration_mode(self, mode: str) -> None:
+        value = str(mode).strip().upper()
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]*", value):
+            raise InstrumentDriverError(f"无效的自动校准模式: {mode!r}")
+        self.write(f"CAL:AUTO {value}")
+
     def select_phase_noise(self) -> None:
         """切换到 N9068A/PNOISE 相位噪声应用。"""
+        self.invalidate_trace_axes()
         self.write("INST:SEL PNOISE")
 
     def preset(self) -> None:
+        self.invalidate_trace_axes()
         self.write("SYST:PRES")
 
     def configure_phase_noise_log_plot(self) -> None:
@@ -133,6 +154,13 @@ class KeysightN9020A(ScpiInstrument):
 
     def get_reference_level_dbm(self) -> float:
         return self.query_float("DISP:WIND:TRAC:Y:RLEV?")
+
+    def set_scale_db_per_division(self, db_per_division: float) -> None:
+        """设置对数纵轴刻度，保留当前参考电平。"""
+        scale = require_range("N9020A 电平 Scale(dB/div)", db_per_division, 0.1, 20.0)
+        with self._io_lock:
+            self.write("DISP:WIND:TRAC:Y:SPAC LOG")
+            self.write(f"DISP:WIND:TRAC:Y:PDIV {format_number(scale)} DB")
 
     def set_amplitude_offset_db(self, offset_db: float) -> None:
         """设置参考电平偏置，使显示值和 Marker 值包含外部衰减补偿。"""

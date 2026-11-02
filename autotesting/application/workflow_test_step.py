@@ -3,19 +3,22 @@
 import logging
 import ast
 import time
+from datetime import datetime
 from copy import deepcopy
 from dataclasses import asdict, replace
 from decimal import Decimal
 
 from autotesting.application.rf_test_steps import (
-    MHZ, StepParameters, TestExecutionCancelled, TestExecutionError, TestStepConfigurationError,
+    MHZ, MissingTestInstrumentError, StepParameters, TestExecutionCancelled, TestExecutionError, TestStepConfigurationError,
     _limit_mode, _numeric_bounds, numeric_result,
 )
 from autotesting.application.workflow_expressions import (
-    Expression, FUNCTIONS, UNKNOWN, TEMPLATE_VARIABLE, ValueType, checked_value, merge_types, numeric,
+    Expression, FUNCTIONS, MAX_LIST_LENGTH, UNKNOWN, TEMPLATE_VARIABLE, ValueType, checked_value, merge_types, numeric,
     render_template, require_type, validate_template, value_type, variable_name,
 )
-from autotesting.application.workflow_schema import ACTIONS, LOOP_ACTIONS, expression_kind
+from autotesting.application.workflow_schema import ACTIONS, LOOP_ACTIONS, SPECIAL_INSTRUMENT_ACTIONS, expression_kind
+from autotesting.application.workflow_spectrum import execute_spectrum, spectrum_outputs, validate_spectrum_values
+from autotesting.application.workflow_text import RUNTIME_TEXT_DEFAULTS, runtime_text_values, validate_filename_template
 from autotesting.application.workflow_inputs import resolve_inputs
 from autotesting.application.workflow_primitives import primitive_action, bounds
 from autotesting.application.workflow_instruments import INSTRUMENT_STEPS, READINGS, execute_instrument
@@ -62,9 +65,9 @@ def validate_workflow(workflow, input_values=None, scopes=None):
     module_targets = set()
     root_modules = {}
     record_keys = set()
-    runtime_values = {"analyzerOffset": 0, "frontAttenuation": 0, "measurementDelay": 0}
+    runtime_values = {"analyzerOffset": 0, "frontAttenuation": 0, "measurementDelay": 0, **RUNTIME_TEXT_DEFAULTS}
     if set(runtime_values) & (set(inputs) | set(variables)):
-        raise WorkflowValidationError("", "analyzerOffset、frontAttenuation 和 measurementDelay 是只读运行参数")
+        raise WorkflowValidationError("", "内置运行参数为只读，输入和初始变量不能与其重名")
     initial_values = {**runtime_values, **inputs, **variables}
     if workflow.get("initialization", "auto") not in {"auto", "always"}:
         raise WorkflowValidationError("", "仪器初始化策略必须是 auto 或 always")
@@ -93,6 +96,9 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                     raise ConfigurationError(f"不支持的步骤参数: {', '.join(sorted(set(node) - permitted))}")
                 expressions = {}
                 for field in spec.fields:
+                    # 旧截图步骤默认使用自动识别，不要求修改已保存的项目快照。
+                    if kind == "analyzer_screenshot" and field.key == "format" and field.key not in node:
+                        continue
                     if field.key not in node:
                         raise ConfigurationError(f"缺少参数: {field.label}")
                     value = node[field.key]
@@ -103,6 +109,8 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                         if all(part.id in {*inputs,*runtime_values,*FUNCTIONS} for part in ast.walk(parsed.node) if isinstance(part,ast.Name)):
                             constant=parsed.evaluate(initial_values)
                             info=ValueType(info.kind,info.empty,constant)
+                            if kind == "analyzer_scale" and field.key == "value" and not 0.1 <= constant <= 20:
+                                raise ConfigurationError("频谱仪电平 Scale 必须在 0.1～20 dB/div 之间")
                             if kind in INSTRUMENT_STEPS and (field.key in {"frequency","spacing"} or kind in {
                                 "source_frequency","analyzer_frequency","analyzer_span","analyzer_rbw","analyzer_vbw","analyzer_marker_position"} and field.key=="value") and constant<=0:
                                 raise ConfigurationError(f"{field.label} 必须大于 0")
@@ -123,6 +131,8 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                         require_type(Expression(value, known).infer(known), "boolean")
                     elif field.kind == "text" and (not isinstance(value, str) or len(value) > 4096):
                         raise ConfigurationError(f"{field.label} 必须是最多 4096 字符的文本")
+                    elif field.kind == "directory" and (not isinstance(value, str) or len(value) > 4096):
+                        raise ConfigurationError("电脑保存目录必须为最多 4096 字符的文本")
                     elif field.kind == "commands":
                         if not parse_serial_commands(value):
                             raise ConfigurationError("请填写至少一条串口指令")
@@ -130,6 +140,23 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                         mapping = parameter_mapping(value)
                         for source in bindings(mapping):
                             Expression(source, known).infer(known)
+                if kind in SPECIAL_INSTRUMENT_ACTIONS:
+                    constants = {key: info.constant for key, info in expressions.items() if info.constant is not UNKNOWN}
+                    constants.update({field.key: node[field.key] for field in spec.fields if field.kind in {"text", "directory"}})
+                    validate_spectrum_values(kind, constants)
+                    if "prefix" in node:
+                        validate_filename_template(node["prefix"], known)
+                    outputs = spectrum_outputs(node)
+                    names = [node[key] for key in outputs]
+                    if len(names) != len(set(names)):
+                        raise ConfigurationError("频率和电平需要独立的结果变量")
+                    for key, output_type in outputs.items():
+                        name = node[key]
+                        if name in {*inputs, *runtime_values}:
+                            raise ConfigurationError("输入参数只读，请使用独立的内部变量保存结果")
+                        if name in known and known[name].kind != output_type:
+                            raise ConfigurationError(f"变量 {name} 不能改变类型")
+                        known[name] = ValueType(output_type)
                 if kind.startswith("scpi_"):
                     validate_template(node["command"], known)
                     for name in TEMPLATE_VARIABLE.findall(node["command"]):
@@ -310,6 +337,7 @@ def workflow_scope(workflow, selected_path):
     """为未完成的编辑草稿提供光标处变量；最终合法性仍由完整校验决定。"""
     known = {"analyzerOffset": ValueType("number"), "frontAttenuation": ValueType("number"),
              "measurementDelay": ValueType("number")}
+    known.update({key: ValueType("text") for key in RUNTIME_TEXT_DEFAULTS})
     try:
         known.update({key: value_type(value) for key, value in resolve_inputs(workflow).items()})
         known.update({spec["name"]:ValueType("data") for spec in workflow.get("inputs",[]) if spec["type"]=="table"})
@@ -351,6 +379,9 @@ def workflow_scope(workflow, selected_path):
                 no = visit(node.get("else", []), symbols, path + ".else", depth + 1)
                 for name in yes.keys() & no.keys():
                     symbols[name] = ValueType(yes[name].kind if yes[name].kind == no[name].kind else "unknown")
+            elif kind in SPECIAL_INSTRUMENT_ACTIONS:
+                for key, output_type in spectrum_outputs(node).items():
+                    symbols[node.get(key, key)] = ValueType(output_type)
             elif kind == "set":
                 try:
                     info = Expression(node.get("expression", ""), symbols).infer(symbols).variable()
@@ -397,6 +428,8 @@ class WorkflowTestStep:
             self.validate(item)
         except ConfigurationError as exc:
             raise TestStepConfigurationError(str(exc)) from exc
+        if context.run_started_at is None:
+            context = replace(context, run_started_at=datetime.now())
         runner = _WorkflowRunner(item.parameters["Workflow"], context, item.parameters.get("WorkflowInputs"),
                                  item=item, inherit_measurement_delay=inherit_measurement_delay)
         runner.method_reference = deepcopy(item.parameters.get("WorkflowMethod"))
@@ -445,6 +478,7 @@ class _WorkflowRunner:
         self.variables = {"analyzerOffset": context.analyzer_amplitude_offset_db,
             "frontAttenuation": context.front_attenuation_db,
             "measurementDelay": context.measurement_delay_seconds if inherit_measurement_delay else 0,
+            **runtime_text_values(item, context.pn, context.run_started_at),
             **deepcopy(self.inputs), **deepcopy(workflow.get("variables", {}))}
         self.started = time.monotonic()
         self.deadline = self.started + workflow.get("timeout_seconds", 600)
@@ -470,6 +504,9 @@ class _WorkflowRunner:
         self.touched_instruments = set()
         self.collected_metadata = {}
         self.power_sample_data = []
+        self.spectrum_traces = []
+        self.artifacts = []
+        self.unavailable_instrument = None
 
     @property
     def metadata(self):
@@ -482,7 +519,9 @@ class _WorkflowRunner:
                 "workflow_modules": {key: {"status": result.status.value, "value": result.value,
                     "unit": result.unit, "message": result.message, "metadata": result.metadata,
                     "measurements": [asdict(point) for point in result.measurements]} for key, result in self.module_results.items()},
-                "workflow_executed_steps": self.executed}
+                "workflow_executed_steps": self.executed,
+                "unavailable_instrument": self.unavailable_instrument,
+                "spectrum_traces": deepcopy(self.spectrum_traces), "artifacts": deepcopy(self.artifacts)}
 
     def report(self, state="running", *, force=False):
         callback = self.context.on_workflow_event
@@ -601,7 +640,7 @@ class _WorkflowRunner:
     def action(self, node, path, record):
         kind = node["action"]
         for field in ACTIONS[kind].fields:
-            value = node[field.key]
+            value = node.get(field.key, field.default) if kind == "analyzer_screenshot" and field.key == "format" else node[field.key]
             if field.kind == "choice" and isinstance(value,str) and value.startswith("${"):
                 selected = resolve_parameters(value,self.variables)
                 if not any(type(selected) is type(option) and selected==option for _,option in field.choices):
@@ -618,6 +657,8 @@ class _WorkflowRunner:
                 execute_instrument(self,{"action":action,"value":node[field]},record)
         elif kind in INSTRUMENT_STEPS:
             execute_instrument(self, node, record)
+        elif kind in SPECIAL_INSTRUMENT_ACTIONS:
+            execute_spectrum(self, node, record)
         elif kind == "validate_parameters":
             module_step(node["method"]).validate(module_item({**node, "target": "validation"}, self.variables))
         elif kind == "require":
@@ -640,8 +681,8 @@ class _WorkflowRunner:
             record["detail"] = f"{node['target']} = {preview}"
         elif kind == "append":
             values = self.variables[node["target"]]
-            if not isinstance(values, list) or len(values) >= 10000:
-                raise ConfigurationError("追加目标必须是少于 10000 项的数值列表")
+            if not isinstance(values, list) or len(values) >= MAX_LIST_LENGTH:
+                raise ConfigurationError(f"追加目标必须是少于 {MAX_LIST_LENGTH} 项的数值列表")
             value = self.number(node, "expression")
             values.append(value)
             record["detail"] = f"{node['target']} 追加 {value}，共 {len(values)} 项"
@@ -825,10 +866,14 @@ class _WorkflowRunner:
             self.context.require_signal_source().set_modulation_output(node["enabled"])
             return
         if kind.startswith("scpi_"):
-            supply = {"signal_source": self.context.require_signal_source,
-                      "spectrum_analyzer": self.context.require_spectrum_analyzer,
-                      "power_supply": self.context.require_power_supply}[node["instrument"]]()
             command = render_template(node["command"], self.variables)
+            if node["instrument"] == "power_supply":
+                supply = self.power_supply(record, reading=kind == "scpi_query")
+                if supply is None:
+                    return
+            else:
+                supply = {"signal_source": self.context.require_signal_source,
+                          "spectrum_analyzer": self.context.require_spectrum_analyzer}[node["instrument"]]()
             if kind == "scpi_write":
                 supply.write(command)
                 record["detail"] = command
@@ -865,7 +910,7 @@ class _WorkflowRunner:
                 record["detail"] = str(value)
             return
         if kind == "power_measure":
-            supply = self.context.require_power_supply()
+            supply = self.power_supply(record, reading=True)
             mode = node["measurement"]
             value = getattr(supply, "measure_" + mode)(node["channel"])
             self.capture(node, path, record, value, {"power": "W", "voltage": "V", "current": "A"}[mode])
@@ -881,4 +926,15 @@ class _WorkflowRunner:
             record["detail"] = f"CH{node['channel']}"
         except Exception as exc:
             record.update(status="warning", detail=f"电源操作失败，继续测试: {exc}")
+            logger.warning(record["detail"])
+
+    def power_supply(self, record, *, reading=False):
+        try:
+            return self.context.require_power_supply()
+        except MissingTestInstrumentError as exc:
+            if reading:
+                # 没有真实读数时保留错误结果，由主窗口继续下一测试项。
+                self.unavailable_instrument = "power_supply"
+                raise
+            record.update(status="warning", detail=f"电源未连接，跳过此步骤，继续测试: {exc}")
             logger.warning(record["detail"])

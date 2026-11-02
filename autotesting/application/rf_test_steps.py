@@ -8,6 +8,7 @@
 import importlib
 import math
 import time
+from datetime import datetime
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, MutableMapping, Optional, Protocol, Sequence, Tuple
 
@@ -35,6 +36,10 @@ class MissingTestInstrumentError(TestExecutionError):
     """测试步骤所需仪器尚未连接。"""
 
 
+class MissingTestDependencyError(TestExecutionError):
+    """计算依赖没有可用结果，当前项目无法计算。"""
+
+
 class TestExecutionCancelled(TestExecutionError):
     """外部请求停止当前测试。"""
 
@@ -53,6 +58,10 @@ class SignalSource(Protocol):
     def set_modulation_output(self, enabled: bool) -> None: ...
 
     def configure_multitone_arb(self, spacing_hz: float, tone_count: int = 2) -> None: ...
+
+    def configure_frequency_sweep(self, start_hz: float, stop_hz: float, power_dbm: float,
+                                  points: int = 101, dwell_seconds: float = 0.01, *, spacing: str = "LIN",
+                                  continuous: bool = True, start_immediately: bool = True) -> None: ...
 
 
 class SpectrumAnalyzer(Protocol):
@@ -84,6 +93,8 @@ class SpectrumAnalyzer(Protocol):
 
     def set_reference_level_dbm(self, reference_level_dbm: float) -> None: ...
 
+    def set_scale_db_per_division(self, db_per_division: float) -> None: ...
+
     def set_amplitude_offset_db(self, offset_db: float) -> None: ...
 
     def set_resolution_bandwidth_hz(self, bandwidth_hz: float, auto: bool = False) -> None: ...
@@ -97,6 +108,28 @@ class SpectrumAnalyzer(Protocol):
     def delta_marker_at_offset(self, offset_hz: float, marker: int = 1) -> float: ...
 
     def reset_marker_mode(self, marker: int = 1) -> None: ...
+
+    def set_frequency_range_hz(self, start_hz: float, stop_hz: float) -> None: ...
+
+    def configure_input(self, attenuation_db: float, auto: bool = True, preamp: bool = False) -> None: ...
+
+    def set_detector(self, trace: int, detector: str) -> None: ...
+
+    def set_trace_mode(self, trace: int, mode: str, count: int = 10, clear: bool = True) -> None: ...
+
+    def set_trace_display(self, trace: int, enabled: bool) -> None: ...
+
+    def set_trace_update(self, trace: int, enabled: bool) -> None: ...
+
+    def restart_trace(self, trace: int) -> None: ...
+
+    def copy_trace(self, source: int, destination: int) -> None: ...
+
+    def configure_sweep(self, points: int, seconds: float = 0.1, auto: bool = True) -> None: ...
+
+    def read_spectrum_trace(self, trace: int = 1): ...
+
+    def screenshot(self, timeout_seconds: float = 15, image_format: str = "auto"): ...
 
 
 class PowerSupply(Protocol):
@@ -156,6 +189,8 @@ class TestExecutionContext:
     deadline: Optional[float] = None
     on_measurement: Optional[Callable[[MeasurementPoint], None]] = None
     front_attenuation_db: float = 0.0
+    pn: str = ""
+    run_started_at: Optional[datetime] = None
 
     def record_measurement(self, point):
         if self.on_measurement is not None:

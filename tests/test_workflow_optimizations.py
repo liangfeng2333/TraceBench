@@ -122,7 +122,8 @@ class WorkflowOptimizationTest(unittest.TestCase):
             action("set", target="average", expression="mean(values)"), action("output", expression="average")], {"values": []},
             inputs=[definition()])
         inside = workflow_scope(workflow, "1.body.2")
-        self.assertEqual({"values", "offset", "freq", "gain", "analyzerOffset", "frontAttenuation", "measurementDelay"}, set(inside))
+        self.assertEqual({"values", "offset", "freq", "gain", "analyzerOffset", "frontAttenuation", "measurementDelay",
+                          "timestamp", "date", "time", "PN", "item_id", "item_name"}, set(inside))
         self.assertEqual("number", inside["gain"].kind)
         outside = workflow_scope(workflow, "2")
         self.assertNotIn("freq", outside)

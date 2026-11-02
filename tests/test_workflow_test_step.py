@@ -149,6 +149,33 @@ class WorkflowTest(unittest.TestCase):
             with self.assertRaisesRegex(TestExecutionError, "未连接"):
                 self.step.execute(item(workflow), self.context)
 
+    def test_disconnected_power_scpi_write_is_skipped_and_flow_continues(self):
+        self.provider.power_supply.side_effect = RuntimeError("未连接")
+        workflow = flow([action("scpi_write", instrument="power_supply", command="OUTP ON"),
+                         action("output", expression="7")])
+        with self.assertLogs("autotesting.application.workflow_test_step", level="WARNING"):
+            result = self.step.execute(item(workflow), self.context)
+        self.assertEqual(7, result.value)
+        self.assertEqual("warning", result.metadata["workflow_trace"][0]["status"])
+
+    def test_only_unavailable_power_readings_are_marked_to_continue_next_item(self):
+        for node in (action("power_measure"),
+                     action("scpi_query", instrument="power_supply", command="MEAS:POW?")):
+            with self.subTest(action=node["action"]):
+                self.provider.power_supply.side_effect = RuntimeError("未连接")
+                workflow = flow([node, action("output", expression=node["target"])])
+                with self.assertRaises(TestExecutionError) as raised:
+                    self.step.execute(item(workflow), self.context)
+                self.assertEqual("power_supply", raised.exception.workflow_metadata["unavailable_instrument"])
+                self.assertEqual((), raised.exception.workflow_measurements)
+                self.provider.power_supply.side_effect = None
+                supply = self.provider.power_supply.return_value
+                supply.measure_power.side_effect = RuntimeError("读取失败")
+                supply.query.side_effect = RuntimeError("读取失败")
+                with self.assertRaises(TestExecutionError) as raised:
+                    self.step.execute(item(workflow), self.context)
+                self.assertIsNone(raised.exception.workflow_metadata["unavailable_instrument"])
+
     def test_runtime_error_preserves_partial_trace_and_closes_only_owned_rf(self):
         workflow = flow([action("source_output"), action("set", target="v", expression="1 / zero"),
                          action("output", expression="v")], {"zero": 0})

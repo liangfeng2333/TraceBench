@@ -3,6 +3,7 @@
 import logging
 import math
 import time
+from datetime import datetime
 from collections import OrderedDict
 from copy import deepcopy
 from dataclasses import replace
@@ -15,6 +16,7 @@ from autotesting.application.rf_test_steps import (
     SignalSource,
     TestExecutionContext,
     TestExecutionCancelled,
+    MissingTestDependencyError,
     TestStepRegistry,
     create_default_test_step_registry,
     power_channels,
@@ -67,6 +69,13 @@ class TestExecutionService:
 
     def clear_results(self) -> None:
         self._results.clear()
+
+    def begin_test_session(self) -> None:
+        self._instruments.begin_test_session()
+
+    def finish_test_session(self) -> List[str]:
+        """忽略测试取消标志，逐台恢复校准及 Local，然后清除配置缓存。"""
+        return self._instruments.finish_test_session()
 
     def set_serial_command_sender(self, sender: SerialCommandSender) -> None:
         self._serial_command_sender = sender
@@ -142,9 +151,57 @@ class TestExecutionService:
         except KeyError as exc:
             raise ConfigurationError(f"测试项尚无执行结果: {item_id}") from exc
 
-    def execute_item(self, item_id: str, *, on_workflow_event=None) -> TestResult:
+    def calculate_power_results(self, source_id: str, *, pn="") -> Dict[str, TestResult]:
+        """仅用本轮缓存计算相关功耗单元格，不执行测试项的电源、串口或仪器动作。"""
+        from autotesting.application.rf_test_steps import PowerConsumptionTestStep
+        from autotesting.application.workflow_modules import walk_nodes
+        from autotesting.application.workflow_test_step import WorkflowTestStep
+
+        pure_actions = {
+            "group", "set", "if", "for_each", "for_range", "for_table", "repeat", "break",
+            "append", "statistic", "statistic_input", "collect", "channel_samples", "power_samples",
+            "sample", "result", "output", "record", "guard", "dependency_value", "dependency_values",
+        }
+        items = self._config_service.list_test_items()
+        updates = {}
+        for item in items:
+            if item.is_button_test or item.item_id == source_id:
+                continue
+            try:
+                if item.step == "testPowerConsumptionSteps":
+                    step = PowerConsumptionTestStep()
+                elif item.step == "testWorkflowSteps":
+                    workflow = item.parameters.get("Workflow", {})
+                    nodes = list(walk_nodes(workflow))
+                    if (workflow.get("cleanup") or not nodes
+                            or any(node["action"] not in pure_actions for node in nodes)
+                            or not any(node["action"] == "collect" and node["kind"] == "power" for node in nodes)):
+                        continue
+                    step = WorkflowTestStep()
+                else:
+                    continue
+                dependencies = workflow_dependencies(item)
+                if not any(channels and self._resolve_dependency(ref, items).item_id == source_id
+                           for ref, channels in dependencies):
+                    continue
+                # 所有依赖齐全后才给出完整统计，不混入上一轮或部分依赖的数据。
+                self._validate_dependencies(dependencies, items, self._results)
+                context = TestExecutionContext(instruments=None, results_by_id=deepcopy(self._results),
+                                               pn=str(pn), run_started_at=datetime.now(),
+                                               is_cancelled=self._cancelled, deadline=time.monotonic() + 2)
+                result = step.execute(item, context)
+                updates[item.item_id] = replace(result, metadata={**result.metadata, "automatic_power_update": True})
+            except TestExecutionCancelled:
+                return {}
+            except MissingTestDependencyError:
+                continue
+            except Exception as exc:
+                logger.warning("自动更新功耗 %s 失败: %s", item.item_id, exc)
+        return updates
+
+    def execute_item(self, item_id: str, *, on_workflow_event=None, pn="") -> TestResult:
         item = self._config_service.get_test_item(item_id)
-        return self.execute_test_item(item, on_workflow_event=on_workflow_event)
+        return self.execute_test_item(item, on_workflow_event=on_workflow_event, pn=pn)
 
     def validate_configuration(
         self, item_ids: Optional[Iterable[str]] = None, *, config: Optional[ProjectConfig] = None,
@@ -154,16 +211,20 @@ class TestExecutionService:
         configured_items = self._select_configured_items(item_ids, all_items)
         return self._validate_plan(configured_items, all_items, {})
 
-    def validate_execution_plan(self, item_ids: Iterable[str]) -> Dict[str, str]:
-        """校验实际执行顺序；允许继续/单测引用本轮已完成的有效结果。"""
+    def validate_execution_plan(
+        self, item_ids: Iterable[str], *, allow_missing_dependencies: bool = False,
+    ) -> Dict[str, str]:
+        """校验执行计划；可将缺少依赖的检查推迟到对应项目实际执行时。"""
         all_items = self._config_service.list_test_items()
         return self._validate_plan(
             self._select_configured_items(item_ids, all_items), all_items, self._results,
+            allow_missing_dependencies=allow_missing_dependencies,
         )
 
     def _validate_plan(
         self, items: Sequence[TestItem], all_items: Sequence[TestItem],
         cached: Mapping[str, TestResult],
+        *, allow_missing_dependencies: bool = False,
     ) -> Dict[str, str]:
         issues: Dict[str, str] = {}
         positions = {item.item_id: index for index, item in enumerate(items)}
@@ -175,29 +236,38 @@ class TestExecutionService:
                 policy = item.parameters.get("InstrumentInitialization", item.parameters.get("Workflow", {}).get("initialization", "auto"))
                 if policy not in {"auto", "always"}:
                     raise ConfigurationError("仪器初始化策略必须是 auto 或 always")
-                if workflow_dependencies(item):
-                    for reference, channels in workflow_dependencies(item):
-                        dependency = self._resolve_dependency(reference, all_items)
-                        if dependency.is_button_test:
-                            raise ConfigurationError(f"按钮测试项 {dependency.item_id} 不保存结果，不能作为依赖项")
-                        if dependency.item_id in positions:
-                            if positions[dependency.item_id] >= index:
-                                raise ConfigurationError(f"依赖项 {reference} 必须在 {item.item_id} 之前执行")
-                            if dependency.item_id in issues:
-                                raise ConfigurationError(f"依赖项 {reference} 的配置无效")
-                        else:
-                            result = cached.get(dependency.item_id)
-                            if result is None or result.status is TestStatus.ERROR:
-                                raise ConfigurationError(f"依赖项 {reference} 未选中，且本轮没有有效结果")
-                            if channels:
-                                issue = power_sample_issue(result, channels)
-                                if issue:
-                                    raise ConfigurationError(f"依赖项 {reference}: {issue}")
-                            elif result.value is None:
-                                raise ConfigurationError(f"依赖项 {reference} 没有有效数值")
+                dependencies = workflow_dependencies(item)
+                if not allow_missing_dependencies:
+                    self._validate_dependencies(dependencies, all_items, cached,
+                                                positions=positions, index=index, issues=issues)
             except Exception as exc:
                 issues[item.item_id] = str(exc)
         return issues
+
+    def _validate_dependencies(self, dependencies, all_items, cached, *, positions=None, index=0, issues=()):
+        positions = positions or {}
+        for reference, channels in dependencies:
+            try:
+                dependency = self._resolve_dependency(reference, all_items)
+            except ConfigurationError as exc:
+                raise MissingTestDependencyError(str(exc)) from exc
+            if dependency.is_button_test:
+                raise MissingTestDependencyError(f"按钮测试项 {dependency.item_id} 不保存结果，不能作为依赖项")
+            if dependency.item_id in positions:
+                if positions[dependency.item_id] >= index:
+                    raise MissingTestDependencyError(f"依赖项 {reference} 必须在前面执行")
+                if dependency.item_id in issues:
+                    raise MissingTestDependencyError(f"依赖项 {reference} 的配置无效")
+            else:
+                result = cached.get(dependency.item_id)
+                if result is None or result.status is TestStatus.ERROR:
+                    raise MissingTestDependencyError(f"依赖项 {reference} 本轮没有有效结果")
+                if channels:
+                    issue = power_sample_issue(result, channels)
+                    if issue:
+                        raise MissingTestDependencyError(f"依赖项 {reference}: {issue}")
+                elif result.value is None:
+                    raise MissingTestDependencyError(f"依赖项 {reference} 没有有效数值")
 
     @staticmethod
     def _resolve_dependency(reference: str, items: Sequence[TestItem]) -> TestItem:
@@ -208,7 +278,7 @@ class TestExecutionService:
             raise ConfigurationError(f"依赖项不存在或名称不唯一: {reference}；请使用测试项 ID")
         return matches[0]
 
-    def execute_test_item(self, item: TestItem, *, on_workflow_event=None) -> TestResult:
+    def execute_test_item(self, item: TestItem, *, on_workflow_event=None, pn="") -> TestResult:
         # 重测立即使旧结果及依赖它的计算结果失效。
         if not item.is_button_test:
             self._invalidate_results_from(item)
@@ -225,6 +295,8 @@ class TestExecutionService:
             "is_cancelled": self._cancelled,
             "serial_command_sender": self._serial_command_sender,
             "on_workflow_event": on_workflow_event,
+            "pn": str(pn),
+            "run_started_at": datetime.now(),
         }
         result = None
         try:
@@ -232,6 +304,8 @@ class TestExecutionService:
             if not item.step:
                 raise ConfigurationError(f"测试项 {item.item_id} 未配置 steps")
             step = self._registry.resolve(item.step)
+            self._validate_dependencies(workflow_dependencies(item),
+                                        self._config_service.list_test_items(), self._results)
             self._control_power(item, item.power_on, enabled=True)
             self._check_cancelled()
             self._send_serial_commands(item, "BeforeTestCommands")
@@ -255,11 +329,15 @@ class TestExecutionService:
                 TestResult.error_result(item.item_id, item.name, item.step, str(exc)),
                 metadata={**(result.metadata if result is not None else {}),
                           **getattr(exc, "workflow_metadata", {}), **sampler.metadata,
+                          **({"missing_dependencies": [str(exc)]} if isinstance(exc, MissingTestDependencyError) else {}),
                           "instrument_actions": list(self._instruments.events)},
                 measurements=getattr(exc, "workflow_measurements", result.measurements if result is not None else ()),
             )
             if not item.is_button_test:
                 self._results[item.item_id] = failed_result
+            if isinstance(exc, MissingTestDependencyError):
+                exc.workflow_metadata = failed_result.metadata
+                logger.warning("测试项 %s 缺少依赖，跳过并继续后续测试: %s", item.item_id, exc)
             raise
         result = replace(result, metadata={**result.metadata, "instrument_actions": list(self._instruments.events)})
         if not item.is_button_test:
@@ -299,6 +377,8 @@ class TestExecutionService:
             supply = self._instruments.power_supply()
             if enabled:
                 supply.set_voltage(control.channel, control.voltage)
+                if control.current is not None:
+                    supply.set_current(control.channel, control.current)
             supply.set_output(control.channel, enabled)
         except Exception as exc:
             # 辅助电源操作不改变测试结果，也不进入界面的失败暂停流程。
@@ -338,7 +418,9 @@ class TestExecutionService:
             selected_items = [item for item in selected_items if not item.is_button_test]
         elif any(item.is_button_test for item in selected_items):
             raise ConfigurationError("按钮测试项只能通过对应按钮单独执行")
-        issues = self.validate_execution_plan(item.item_id for item in selected_items)
+        issues = self.validate_execution_plan(
+            (item.item_id for item in selected_items), allow_missing_dependencies=True,
+        )
         if issues:
             raise ConfigurationError("；".join(f"{key}: {message}" for key, message in issues.items()))
 
@@ -348,6 +430,8 @@ class TestExecutionService:
                 result = self.execute_test_item(item)
             except TestExecutionCancelled:
                 raise
+            except MissingTestDependencyError:
+                result = self._results[item.item_id]
             except Exception as exc:
                 if not continue_on_error:
                     raise

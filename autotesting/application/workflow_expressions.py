@@ -11,7 +11,7 @@ from typing import Mapping
 from autotesting.domain.models import ConfigurationError
 
 
-MAX_LIST_LENGTH = 10000
+MAX_LIST_LENGTH = 20001
 FUNCTIONS = {
     "abs": abs, "round": round, "min": min, "max": max,
     "sum": sum, "len": len,
@@ -83,7 +83,7 @@ def checked_value(value):
                 raise ConfigurationError("列表只能包含数值")
             checked_value(member)
         return value
-    raise ConfigurationError("变量只能是数值、布尔值或最多 10000 项的数值列表")
+    raise ConfigurationError(f"变量只能是数值、布尔值或最多 {MAX_LIST_LENGTH} 项的数值列表")
 
 
 def numeric(value):

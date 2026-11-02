@@ -22,14 +22,22 @@ class AgilentE8251A(ScpiInstrument):
         identity: Optional[InstrumentIdentity] = None,
     ) -> None:
         super().__init__(resource, identity)
+        self._sweep_active = False
 
     def preset(self) -> None:
         """恢复信号源预置状态，与原 Delphi 程序的 ``SYST:PRES`` 一致。"""
         self.write("SYST:PRES")
+        self._sweep_active = False
 
     def set_frequency_hz(self, frequency_hz: float) -> None:
         frequency = require_range("E8251A 频率(Hz)", frequency_hz, 250000.0, 20000000000.0)
-        self.write(f"SOUR:FREQ:CW {format_number(frequency)} HZ")
+        with self._io_lock:
+            if self._sweep_active:
+                self.write("ABOR")
+                self.write("INIT:CONT OFF")
+                self.write("SOUR:FREQ:MODE CW")
+                self._sweep_active = False
+            self.write(f"SOUR:FREQ:CW {format_number(frequency)} HZ")
 
     def get_frequency_hz(self) -> float:
         return self.query_float("SOUR:FREQ:CW?")
@@ -71,3 +79,40 @@ class AgilentE8251A(ScpiInstrument):
                 f"{format_number(spacing)} HZ"
             )
             self.write(f"SOUR:RAD:MTON:ARB:SETUP:TABLE:NTONES {tones}")
+
+    def configure_frequency_sweep(self, start_hz, stop_hz, power_dbm, points=101, dwell_seconds=0.01,
+                                  *, spacing="LIN", continuous=True, start_immediately=True):
+        """配置 PSG 内部步进扫频，不改变 RF 输出开关。"""
+        from drivers.spectrum_analysis import integer_parameter
+
+        start = require_range("E8251A 扫频起点(Hz)", start_hz, 250000, 20e9)
+        stop = require_range("E8251A 扫频终点(Hz)", stop_hz, 250000, 20e9)
+        power = require_range("E8251A 扫频功率(dBm)", power_dbm, -136, 30)
+        points = integer_parameter("E8251A 扫频点数", points, 2, 1601)
+        dwell = require_range("E8251A 每点驻留时间(s)", dwell_seconds, 0.001, 60)
+        if start >= stop or spacing not in {"LIN", "LOG"}:
+            raise InstrumentDriverError("扫频起始频率必须小于终止频率，间隔必须为 LIN 或 LOG")
+        if not abs(dwell * 1000 - round(dwell * 1000)) <= 1e-7:
+            raise InstrumentDriverError("驻留时间必须按 0.001 秒步进设置")
+        with self._io_lock:
+            # 即便配置中途失败，下次设频也必须显式恢复定频模式。
+            self._sweep_active = True
+            self.write("ABOR")
+            self.write("INIT:CONT OFF")
+            self.write("SOUR:FREQ:MODE CW")
+            self.write("SOUR:POW:MODE FIX")
+            self.write("SOUR:LIST:TYPE STEP")
+            self.write("SOUR:LIST:MODE AUTO")
+            self.write(f"SOUR:FREQ:STAR {format_number(start)} HZ")
+            self.write(f"SOUR:FREQ:STOP {format_number(stop)} HZ")
+            self.set_power_dbm(power)
+            self.write(f"SOUR:SWE:POIN {points}")
+            self.write(f"SOUR:SWE:DWEL {format_number(dwell)} S")
+            self.write(f"SOUR:SWE:SPAC {spacing}")
+            self.write("SOUR:LIST:TRIG:SOUR IMM")
+            self.write("TRIG:SOUR IMM")
+            self.write("SOUR:FREQ:MODE LIST")
+            # 未要求启动时保持已配置且停止的状态，避免连续开关直接发起扫描。
+            if start_immediately:
+                self.write(f"INIT:CONT {'ON' if continuous else 'OFF'}")
+                self.write("INIT:IMM")

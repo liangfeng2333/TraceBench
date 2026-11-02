@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>SerialTerminalWindow</class>
+ <widget class="QWidget" name="SerialTerminalWindow">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>380</width><height>620</height></rect>
+  </property>
+  <property name="minimumSize">
+   <size><width>320</width><height>360</height></size>
+  </property>
+  <property name="windowTitle"><string>串口收发</string></property>
+  <layout class="QVBoxLayout" name="root_layout" stretch="0,0,1,0,0,0">
+   <item>
+    <widget class="QLabel" name="connection_label">
+     <property name="text"><string>串口未连接，请在主窗口选择串口并打开</string></property>
+     <property name="wordWrap"><bool>true</bool></property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="display_layout">
+     <item><widget class="QLabel" name="display_label"><property name="text"><string>显示格式</string></property></widget></item>
+     <item>
+      <widget class="QComboBox" name="display_format">
+       <item><property name="text"><string>HEX</string></property></item>
+       <item><property name="text"><string>文本（UTF-8）</string></property></item>
+      </widget>
+     </item>
+     <item>
+      <spacer name="display_spacer">
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       <property name="sizeHint" stdset="0"><size><width>20</width><height>0</height></size></property>
+      </spacer>
+     </item>
+     <item><widget class="QPushButton" name="clear_button"><property name="text"><string>清空记录</string></property></widget></item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QPlainTextEdit" name="log_edit">
+     <property name="readOnly"><bool>true</bool></property>
+     <property name="maximumBlockCount"><number>2000</number></property>
+     <property name="placeholderText"><string>串口收发记录：TX 为发送，RX 为接收</string></property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="options_layout">
+     <item><widget class="QLabel" name="send_label"><property name="text"><string>发送格式</string></property></widget></item>
+     <item>
+      <widget class="QComboBox" name="send_format">
+       <item><property name="text"><string>HEX</string></property></item>
+       <item><property name="text"><string>文本（UTF-8）</string></property></item>
+      </widget>
+     </item>
+     <item>
+      <widget class="QComboBox" name="line_ending">
+       <property name="enabled"><bool>false</bool></property>
+       <item><property name="text"><string>无换行</string></property></item>
+       <item><property name="text"><string>CRLF</string></property></item>
+       <item><property name="text"><string>LF</string></property></item>
+       <item><property name="text"><string>CR</string></property></item>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="send_layout" stretch="1,0">
+     <item>
+      <widget class="QLineEdit" name="input_edit">
+       <property name="placeholderText"><string>例如 AA 03 01 EE，按 Enter 发送</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="send_button">
+       <property name="enabled"><bool>false</bool></property>
+       <property name="text"><string>发送</string></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QLabel" name="feedback_label">
+     <property name="text"><string>请先在主窗口打开串口</string></property>
+     <property name="wordWrap"><bool>true</bool></property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <tabstops>
+  <tabstop>input_edit</tabstop>
+  <tabstop>send_button</tabstop>
+  <tabstop>send_format</tabstop>
+  <tabstop>line_ending</tabstop>
+  <tabstop>clear_button</tabstop>
+  <tabstop>display_format</tabstop>
+  <tabstop>log_edit</tabstop>
+ </tabstops>
+ <resources/>
+ <connections/>
+</ui>

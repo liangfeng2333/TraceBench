@@ -4,6 +4,7 @@ from typing import Dict, Mapping, Optional, Sequence, Tuple, Type
 
 from drivers.agilent_e8251a import AgilentE8251A
 from drivers.keysight_n9020a import KeysightN9020A
+from drivers.keysight_n9030a import KeysightN9030A
 from drivers.pyvisa_connector import VisaResource
 from drivers.rigol_dp832 import RigolDP832
 from drivers.scpi_instrument import InstrumentDriverError, InstrumentIdentity, ScpiInstrument
@@ -23,7 +24,7 @@ class SupportedInstrumentDriverFactory:
 
     _ROLE_DRIVERS: Dict[str, Sequence[Type[ScpiInstrument]]] = {
         "signal_source": (AgilentE8251A,),
-        "spectrum_analyzer": (KeysightN9020A,),
+        "spectrum_analyzer": (KeysightN9020A, KeysightN9030A),
         "power_supply": (UniTUDP3305SE, RigolDP832),
     }
 

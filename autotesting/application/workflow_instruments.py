@@ -24,6 +24,8 @@ INSTRUMENT_STEPS = {
     "analyzer_frequency": ("设置频谱仪中心频率", "spectrum_analyzer", "set_center_frequency_hz", [("value", "中心频率", "expression", "29000", "MHz", 1e6)]),
     "analyzer_span": ("设置频谱仪频宽", "spectrum_analyzer", "set_span_hz", [("value", "频宽", "expression", "5", "MHz", 1e6)]),
     "analyzer_reference": ("设置频谱仪参考电平", "spectrum_analyzer", "set_reference_level_dbm", [("value", "参考电平", "expression", "20", "dBm", 1)]),
+    "analyzer_scale": ("设置频谱仪电平 Scale", "spectrum_analyzer", "set_scale_db_per_division", [
+        ("value", "纵轴每格电平（0.1～20）", "expression", "10", "dB/div", 1)]),
     "analyzer_offset": ("设置频谱仪幅度补偿", "spectrum_analyzer", "set_amplitude_offset_db", [("value", "幅度补偿", "expression", "analyzerOffset", "dB", 1)]),
     "analyzer_continuous": ("频谱仪连续扫描", "spectrum_analyzer", "set_continuous_sweep", [("enabled", "连续扫描", "bool", True, "", 1)]),
     "analyzer_rbw": ("设置频谱仪 RBW", "spectrum_analyzer", "set_resolution_bandwidth_hz", [
@@ -51,6 +53,8 @@ def execute_instrument(runner, node, record):
                 raise ConfigurationError(f"{_label} 必须为开关值")
         else:
             value = numeric(value)
+            if node["action"] == "analyzer_scale" and not 0.1 <= value <= 20:
+                raise ConfigurationError("频谱仪电平 Scale 必须在 0.1～20 dB/div 之间")
             if key in {"frequency", "spacing"} or node["action"] in {
                 "source_frequency", "analyzer_frequency", "analyzer_span", "analyzer_rbw", "analyzer_vbw", "analyzer_marker_position"}:
                 if value <= 0:

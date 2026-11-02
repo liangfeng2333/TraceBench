@@ -1,6 +1,7 @@
 """仪器连接服务测试，不访问真实硬件。"""
 
 import unittest
+from unittest.mock import patch
 
 from autotesting.application.instrument_connection_service import (
     InstrumentConnectionError,
@@ -66,6 +67,18 @@ class InstrumentConnectionServiceTest(unittest.TestCase):
         with self.assertRaisesRegex(InstrumentConnectionError, "请先点击断开"):
             self.service.connect("spectrum_analyzer", "192.168.1.21")
         self.assertFalse(self.connector.sessions[0].closed)
+
+    def test_failed_disconnect_releases_session_and_allows_new_connection(self) -> None:
+        self.service.connect("signal_source", "192.168.1.10")
+        old_session = self.service.session("signal_source")
+        with patch.object(old_session, "close", side_effect=OSError("close failed")):
+            with self.assertRaisesRegex(InstrumentConnectionError, "close failed"):
+                self.service.disconnect("signal_source")
+        self.assertFalse(self.service.state("signal_source").connected)
+        with self.assertRaisesRegex(InstrumentConnectionError, "尚未连接"):
+            self.service.session("signal_source")
+        self.assertTrue(self.service.connect("signal_source", "192.168.1.11").connected)
+        self.assertIsNot(old_session, self.service.session("signal_source"))
 
     def test_rejects_invalid_ip_without_calling_connector(self) -> None:
         with self.assertRaisesRegex(InstrumentConnectionError, "IP 地址格式不正确"):

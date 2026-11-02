@@ -16,18 +16,18 @@ from PySide6.QtGui import (QAction, QBrush, QColor, QConicalGradient,
     QIcon, QImage, QKeySequence, QLinearGradient,
     QPainter, QPalette, QPixmap, QRadialGradient,
     QTransform)
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame,
-    QGridLayout, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QMainWindow, QMenu, QMenuBar,
-    QPushButton, QSizePolicy, QSlider, QSpacerItem,
-    QStatusBar, QTableWidget, QTableWidgetItem, QVBoxLayout,
-    QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox,
+    QFrame, QGridLayout, QHBoxLayout, QHeaderView,
+    QLabel, QLineEdit, QMainWindow, QMenu,
+    QMenuBar, QPushButton, QSizePolicy, QSlider,
+    QSpacerItem, QStatusBar, QTableWidget, QTableWidgetItem,
+    QVBoxLayout, QWidget)
 
 class Ui_MainWindow(object):
     def setupUi(self, MainWindow):
         if not MainWindow.objectName():
             MainWindow.setObjectName(u"MainWindow")
-        MainWindow.resize(810, 643)
+        MainWindow.resize(783, 643)
         self.actiondaoru1 = QAction(MainWindow)
         self.actiondaoru1.setObjectName(u"actiondaoru1")
         self.actiondaoru = QAction(MainWindow)
@@ -38,8 +38,33 @@ class Ui_MainWindow(object):
         self.actionEditConfig.setObjectName(u"actionEditConfig")
         self.actionNewConfig = QAction(MainWindow)
         self.actionNewConfig.setObjectName(u"actionNewConfig")
+        self.actionExportConfig = QAction(MainWindow)
+        self.actionExportConfig.setObjectName(u"actionExportConfig")
+        self.actionExportAllConfigs = QAction(MainWindow)
+        self.actionExportAllConfigs.setObjectName(u"actionExportAllConfigs")
+        self.actionManageMethods = QAction(MainWindow)
+        self.actionManageMethods.setObjectName(u"actionManageMethods")
+        self.actionExportResults = QAction(MainWindow)
+        self.actionExportResults.setObjectName(u"actionExportResults")
         self.actionExportHistory = QAction(MainWindow)
         self.actionExportHistory.setObjectName(u"actionExportHistory")
+        self.actionSerialWindow = QAction(MainWindow)
+        self.actionSerialWindow.setObjectName(u"actionSerialWindow")
+        self.actionSerialWindow.setCheckable(True)
+        self.actionShortcutWindow = QAction(MainWindow)
+        self.actionShortcutWindow.setObjectName(u"actionShortcutWindow")
+        self.actionShortcutWindow.setCheckable(True)
+        self.actionShortcutWindow.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+        self.actionShortcutWindow.setAutoRepeat(False)
+        self.actionTestSelectedCell = QAction(MainWindow)
+        self.actionTestSelectedCell.setObjectName(u"actionTestSelectedCell")
+        self.actionTestSelectedCell.setEnabled(False)
+        self.actionButtonResult = QAction(MainWindow)
+        self.actionButtonResult.setObjectName(u"actionButtonResult")
+        self.actionButtonResult.setEnabled(False)
+        self.actionResultCurveWindow = QAction(MainWindow)
+        self.actionResultCurveWindow.setObjectName(u"actionResultCurveWindow")
+        self.actionResultCurveWindow.setEnabled(False)
         self.centralwidget = QWidget(MainWindow)
         self.centralwidget.setObjectName(u"centralwidget")
         self.centralwidget.setMinimumSize(QSize(700, 590))
@@ -360,6 +385,13 @@ class Ui_MainWindow(object):
         self.tableW.setMinimumSize(QSize(0, 0))
         self.gridLayout = QGridLayout(self.tableW)
         self.gridLayout.setObjectName(u"gridLayout")
+        self.line_2 = QFrame(self.tableW)
+        self.line_2.setObjectName(u"line_2")
+        self.line_2.setFrameShape(QFrame.Shape.VLine)
+        self.line_2.setFrameShadow(QFrame.Shadow.Sunken)
+
+        self.gridLayout.addWidget(self.line_2, 0, 1, 1, 1)
+
         self.tableWidget = QTableWidget(self.tableW)
         if (self.tableWidget.columnCount() < 15):
             self.tableWidget.setColumnCount(15)
@@ -423,15 +455,21 @@ class Ui_MainWindow(object):
         self.tableWidget.setVerticalHeaderItem(12, __qtablewidgetitem27)
         __qtablewidgetitem28 = QTableWidgetItem()
         self.tableWidget.setVerticalHeaderItem(13, __qtablewidgetitem28)
+        __qtablewidgetitem29 = QTableWidgetItem()
+        self.tableWidget.setItem(0, 0, __qtablewidgetitem29)
+        __qtablewidgetitem30 = QTableWidgetItem()
+        self.tableWidget.setItem(1, 0, __qtablewidgetitem30)
         self.tableWidget.setObjectName(u"tableWidget")
-        self.tableWidget.setStyleSheet(u"alternate-background-color: rgb(12, 182, 255);\n"
-"\n"
-"gridline-color: rgb(76, 76, 76);\n"
-"selection-background-color: rgb(255, 170, 127);")
+        self.tableWidget.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
+        self.tableWidget.setStyleSheet(u"alternate-background-color: rgb(201, 199, 255);\n"
+"gridline-color: rgb(141, 141, 141);\n"
+"selection-background-color: rgb(85, 170, 255)")
         self.tableWidget.setFrameShadow(QFrame.Shadow.Sunken)
         self.tableWidget.setLineWidth(1)
         self.tableWidget.setMidLineWidth(0)
         self.tableWidget.setAlternatingRowColors(True)
+        self.tableWidget.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.tableWidget.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
         self.tableWidget.setGridStyle(Qt.PenStyle.SolidLine)
         self.tableWidget.setSortingEnabled(False)
         self.tableWidget.setSupportedDragActions(Qt.DropAction.CopyAction|Qt.DropAction.MoveAction)
@@ -443,23 +481,28 @@ class Ui_MainWindow(object):
         self.widget_4 = QWidget(self.tableW)
         self.widget_4.setObjectName(u"widget_4")
         self.widget_4.setMinimumSize(QSize(80, 0))
-        self.verticalLayout_6 = QVBoxLayout(self.widget_4)
+        self.verticalLayout_7 = QVBoxLayout(self.widget_4)
+        self.verticalLayout_7.setObjectName(u"verticalLayout_7")
+        self.verticalLayout_6 = QVBoxLayout()
         self.verticalLayout_6.setObjectName(u"verticalLayout_6")
-        self.verticalLayout_5 = QVBoxLayout()
-        self.verticalLayout_5.setObjectName(u"verticalLayout_5")
         self.rearAttenuationLabel = QLabel(self.widget_4)
         self.rearAttenuationLabel.setObjectName(u"rearAttenuationLabel")
         self.rearAttenuationLabel.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        self.verticalLayout_5.addWidget(self.rearAttenuationLabel)
+        self.verticalLayout_6.addWidget(self.rearAttenuationLabel)
 
         self.rearAttenuationEdit = QLineEdit(self.widget_4)
         self.rearAttenuationEdit.setObjectName(u"rearAttenuationEdit")
         sizePolicy3.setHeightForWidth(self.rearAttenuationEdit.sizePolicy().hasHeightForWidth())
         self.rearAttenuationEdit.setSizePolicy(sizePolicy3)
 
-        self.verticalLayout_5.addWidget(self.rearAttenuationEdit)
+        self.verticalLayout_6.addWidget(self.rearAttenuationEdit)
 
+
+        self.verticalLayout_7.addLayout(self.verticalLayout_6)
+
+        self.verticalLayout_5 = QVBoxLayout()
+        self.verticalLayout_5.setObjectName(u"verticalLayout_5")
         self.label_2 = QLabel(self.widget_4)
         self.label_2.setObjectName(u"label_2")
         sizePolicy.setHeightForWidth(self.label_2.sizePolicy().hasHeightForWidth())
@@ -476,8 +519,12 @@ class Ui_MainWindow(object):
 
         self.verticalLayout_5.addWidget(self.lineEdit_2)
 
+        self.verticalSpacer = QSpacerItem(20, 40, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
 
-        self.verticalLayout_6.addLayout(self.verticalLayout_5)
+        self.verticalLayout_5.addItem(self.verticalSpacer)
+
+
+        self.verticalLayout_7.addLayout(self.verticalLayout_5)
 
         self.pushButton_4 = QPushButton(self.widget_4)
         self.pushButton_4.setObjectName(u"pushButton_4")
@@ -486,65 +533,63 @@ class Ui_MainWindow(object):
         sizePolicy5.setVerticalStretch(0)
         sizePolicy5.setHeightForWidth(self.pushButton_4.sizePolicy().hasHeightForWidth())
         self.pushButton_4.setSizePolicy(sizePolicy5)
-        self.pushButton_4.setMinimumSize(QSize(0, 20))
+        self.pushButton_4.setMinimumSize(QSize(0, 26))
         self.pushButton_4.setMaximumSize(QSize(16777215, 16777215))
 
-        self.verticalLayout_6.addWidget(self.pushButton_4)
+        self.verticalLayout_7.addWidget(self.pushButton_4)
 
         self.pushButton_5 = QPushButton(self.widget_4)
         self.pushButton_5.setObjectName(u"pushButton_5")
         sizePolicy5.setHeightForWidth(self.pushButton_5.sizePolicy().hasHeightForWidth())
         self.pushButton_5.setSizePolicy(sizePolicy5)
-        self.pushButton_5.setMinimumSize(QSize(0, 20))
+        self.pushButton_5.setMinimumSize(QSize(0, 26))
         self.pushButton_5.setMaximumSize(QSize(16777215, 16777215))
 
-        self.verticalLayout_6.addWidget(self.pushButton_5)
+        self.verticalLayout_7.addWidget(self.pushButton_5)
 
         self.pushButton_6 = QPushButton(self.widget_4)
         self.pushButton_6.setObjectName(u"pushButton_6")
         sizePolicy5.setHeightForWidth(self.pushButton_6.sizePolicy().hasHeightForWidth())
         self.pushButton_6.setSizePolicy(sizePolicy5)
-        self.pushButton_6.setMinimumSize(QSize(0, 20))
+        self.pushButton_6.setMinimumSize(QSize(0, 26))
         self.pushButton_6.setMaximumSize(QSize(16777215, 16777215))
 
-        self.verticalLayout_6.addWidget(self.pushButton_6)
+        self.verticalLayout_7.addWidget(self.pushButton_6)
 
         self.pushButton_7 = QPushButton(self.widget_4)
         self.pushButton_7.setObjectName(u"pushButton_7")
         sizePolicy5.setHeightForWidth(self.pushButton_7.sizePolicy().hasHeightForWidth())
         self.pushButton_7.setSizePolicy(sizePolicy5)
-        self.pushButton_7.setMinimumSize(QSize(0, 20))
+        self.pushButton_7.setMinimumSize(QSize(0, 26))
         self.pushButton_7.setMaximumSize(QSize(16777215, 16777215))
 
-        self.verticalLayout_6.addWidget(self.pushButton_7)
+        self.verticalLayout_7.addWidget(self.pushButton_7)
 
         self.pushButton_8 = QPushButton(self.widget_4)
         self.pushButton_8.setObjectName(u"pushButton_8")
         sizePolicy5.setHeightForWidth(self.pushButton_8.sizePolicy().hasHeightForWidth())
         self.pushButton_8.setSizePolicy(sizePolicy5)
-        self.pushButton_8.setMinimumSize(QSize(0, 20))
+        self.pushButton_8.setMinimumSize(QSize(0, 26))
         self.pushButton_8.setMaximumSize(QSize(16777215, 16777215))
 
-        self.verticalLayout_6.addWidget(self.pushButton_8)
+        self.verticalLayout_7.addWidget(self.pushButton_8)
 
-        self.verticalSpacer = QSpacerItem(20, 34, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
+        self.verticalSpacer_2 = QSpacerItem(20, 40, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
 
-        self.verticalLayout_6.addItem(self.verticalSpacer)
+        self.verticalLayout_7.addItem(self.verticalSpacer_2)
+
+        self.getCurve = QPushButton(self.widget_4)
+        self.getCurve.setObjectName(u"getCurve")
+
+        self.verticalLayout_7.addWidget(self.getCurve)
 
         self.pushButton_13 = QPushButton(self.widget_4)
         self.pushButton_13.setObjectName(u"pushButton_13")
 
-        self.verticalLayout_6.addWidget(self.pushButton_13)
+        self.verticalLayout_7.addWidget(self.pushButton_13)
 
 
         self.gridLayout.addWidget(self.widget_4, 0, 2, 1, 1)
-
-        self.line_2 = QFrame(self.tableW)
-        self.line_2.setObjectName(u"line_2")
-        self.line_2.setFrameShape(QFrame.Shape.VLine)
-        self.line_2.setFrameShadow(QFrame.Shadow.Sunken)
-
-        self.gridLayout.addWidget(self.line_2, 0, 1, 1, 1)
 
 
         self.verticalLayout_2.addWidget(self.tableW)
@@ -555,13 +600,15 @@ class Ui_MainWindow(object):
         MainWindow.setCentralWidget(self.centralwidget)
         self.menubar = QMenuBar(MainWindow)
         self.menubar.setObjectName(u"menubar")
-        self.menubar.setGeometry(QRect(0, 0, 810, 33))
+        self.menubar.setGeometry(QRect(0, 0, 783, 33))
         self.menubar.setAutoFillBackground(True)
         self.menubar.setStyleSheet(u"")
         self.menu = QMenu(self.menubar)
         self.menu.setObjectName(u"menu")
         self.menu_2 = QMenu(self.menubar)
         self.menu_2.setObjectName(u"menu_2")
+        self.menuWindow = QMenu(self.menubar)
+        self.menuWindow.setObjectName(u"menuWindow")
         MainWindow.setMenuBar(self.menubar)
         self.statusbar = QStatusBar(MainWindow)
         self.statusbar.setObjectName(u"statusbar")
@@ -569,10 +616,22 @@ class Ui_MainWindow(object):
 
         self.menubar.addAction(self.menu.menuAction())
         self.menubar.addAction(self.menu_2.menuAction())
+        self.menubar.addAction(self.menuWindow.menuAction())
         self.menu.addAction(self.actiondaoru)
+        self.menu.addAction(self.actionExportConfig)
+        self.menu.addAction(self.actionExportAllConfigs)
+        self.menu.addSeparator()
         self.menu.addAction(self.actionNewConfig)
         self.menu.addAction(self.actionEditConfig)
+        self.menu.addSeparator()
+        self.menu.addAction(self.actionManageMethods)
+        self.menu.addSeparator()
+        self.menu.addAction(self.actionExportResults)
         self.menu.addAction(self.actionExportHistory)
+        self.menuWindow.addAction(self.actionSerialWindow)
+        self.menuWindow.addAction(self.actionShortcutWindow)
+        self.menuWindow.addAction(self.actionButtonResult)
+        self.menuWindow.addAction(self.actionResultCurveWindow)
 
         self.retranslateUi(MainWindow)
         self.pushButton_10.released.connect(MainWindow.slot1)
@@ -584,11 +643,50 @@ class Ui_MainWindow(object):
     def retranslateUi(self, MainWindow):
         MainWindow.setWindowTitle(QCoreApplication.translate("MainWindow", u"MainWindow", None))
         self.actiondaoru1.setText(QCoreApplication.translate("MainWindow", u"daoru1", None))
-        self.actiondaoru.setText(QCoreApplication.translate("MainWindow", u"\u5bfc\u5165", None))
+        self.actiondaoru.setText(QCoreApplication.translate("MainWindow", u"\u5bfc\u5165\u9879\u76ee\u914d\u7f6e...", None))
+#if QT_CONFIG(tooltip)
+        self.actiondaoru.setToolTip(QCoreApplication.translate("MainWindow", u"\u5c06\u5916\u90e8 YAML \u4e2d\u7684\u9879\u76ee\u5408\u5e76\u5230\u672c\u673a\u56fa\u5b9a\u7684 projects.yaml\uff0c\u4e0d\u6539\u52a8\u5bfc\u5165\u6e90\u6587\u4ef6", None))
+#endif // QT_CONFIG(tooltip)
         self.actionproj.setText(QCoreApplication.translate("MainWindow", u"\u9009\u62e9\u9879\u76ee", None))
-        self.actionEditConfig.setText(QCoreApplication.translate("MainWindow", u"\u7f16\u8f91\u914d\u7f6e...", None))
-        self.actionNewConfig.setText(QCoreApplication.translate("MainWindow", u"\u65b0\u5efa\u914d\u7f6e...", None))
+        self.actionEditConfig.setText(QCoreApplication.translate("MainWindow", u"\u7f16\u8f91\u5f53\u524d\u9879\u76ee\u914d\u7f6e...", None))
+#if QT_CONFIG(tooltip)
+        self.actionEditConfig.setToolTip(QCoreApplication.translate("MainWindow", u"\u4fee\u6539\u5f53\u524d\u9879\u76ee\uff0c\u6821\u9a8c\u5e76\u4fdd\u5b58\u540e\u5199\u5165\u672c\u673a\u9879\u76ee\u5e93 projects.yaml", None))
+#endif // QT_CONFIG(tooltip)
+        self.actionNewConfig.setText(QCoreApplication.translate("MainWindow", u"\u65b0\u5efa\u9879\u76ee\u914d\u7f6e...", None))
+#if QT_CONFIG(tooltip)
+        self.actionNewConfig.setToolTip(QCoreApplication.translate("MainWindow", u"\u4ee5\u5f53\u524d\u9879\u76ee\u4e3a\u6a21\u677f\uff0c\u5728\u672c\u673a\u9879\u76ee\u5e93 projects.yaml \u4e2d\u65b0\u589e\u4e00\u4e2a\u9879\u76ee", None))
+#endif // QT_CONFIG(tooltip)
+        self.actionExportConfig.setText(QCoreApplication.translate("MainWindow", u"\u5bfc\u51fa\u5f53\u524d\u9879\u76ee\u914d\u7f6e...", None))
+#if QT_CONFIG(tooltip)
+        self.actionExportConfig.setToolTip(QCoreApplication.translate("MainWindow", u"\u5bfc\u51fa\u5f53\u524d\u9879\u76ee\u53ca\u5b8c\u6574\u6d41\u7a0b\u5feb\u7167\uff0c\u4e0d\u6539\u53d8\u5f53\u524d\u6587\u4ef6\u548c\u65b9\u6cd5\u5e93", None))
+#endif // QT_CONFIG(tooltip)
+        self.actionExportAllConfigs.setText(QCoreApplication.translate("MainWindow", u"\u5bfc\u51fa\u5168\u90e8\u9879\u76ee\u914d\u7f6e...", None))
+#if QT_CONFIG(tooltip)
+        self.actionExportAllConfigs.setToolTip(QCoreApplication.translate("MainWindow", u"\u5c06\u672c\u673a\u9879\u76ee\u5e93\u4e2d\u7684\u5168\u90e8\u9879\u76ee\u5bfc\u51fa\u4e3a\u4e00\u4e2a YAML \u526f\u672c", None))
+#endif // QT_CONFIG(tooltip)
+        self.actionManageMethods.setText(QCoreApplication.translate("MainWindow", u"\u7ba1\u7406\u81ea\u5b9a\u4e49\u65b9\u6cd5...", None))
+        self.actionExportResults.setText(QCoreApplication.translate("MainWindow", u"\u5bfc\u51fa\u6d4b\u8bd5\u7ed3\u679c...", None))
+#if QT_CONFIG(tooltip)
+        self.actionExportResults.setToolTip(QCoreApplication.translate("MainWindow", u"\u5bfc\u51fa\u5f53\u524d\u9879\u76ee\u5b8c\u6574\u7ed3\u679c\u8868\u4e3a CSV", None))
+#endif // QT_CONFIG(tooltip)
         self.actionExportHistory.setText(QCoreApplication.translate("MainWindow", u"\u5bfc\u51fa\u6d4b\u8bd5\u5386\u53f2...", None))
+        self.actionSerialWindow.setText(QCoreApplication.translate("MainWindow", u"\u4e32\u53e3\u7a97\u53e3", None))
+        self.actionShortcutWindow.setText(QCoreApplication.translate("MainWindow", u"\u5feb\u6377\u952e\u7a97\u53e3", None))
+#if QT_CONFIG(shortcut)
+        self.actionShortcutWindow.setShortcut(QCoreApplication.translate("MainWindow", u"Ctrl+H", None))
+#endif // QT_CONFIG(shortcut)
+        self.actionTestSelectedCell.setText(QCoreApplication.translate("MainWindow", u"\u6d4b\u8bd5\u9009\u4e2d\u5355\u5143\u683c", None))
+#if QT_CONFIG(tooltip)
+        self.actionTestSelectedCell.setToolTip(QCoreApplication.translate("MainWindow", u"\u6309\u5f53\u524d\u9009\u4e2d\u5355\u5143\u683c\u7684 PN \u7ba1\u53f7\u6267\u884c\u8be5\u5217\u6240\u5c5e\u6d4b\u8bd5\u9879\uff1b\u591a\u7ed3\u679c\u6d4b\u8bd5\u9879\u4f1a\u66f4\u65b0\u5bf9\u5e94\u7684\u5168\u90e8\u7ed3\u679c\u5217\u3002", None))
+#endif // QT_CONFIG(tooltip)
+        self.actionButtonResult.setText(QCoreApplication.translate("MainWindow", u"\u6700\u8fd1\u6309\u94ae\u7ed3\u679c...", None))
+#if QT_CONFIG(tooltip)
+        self.actionButtonResult.setToolTip(QCoreApplication.translate("MainWindow", u"\u67e5\u770b\u6700\u8fd1\u4e00\u6b21\u6309\u94ae\u6267\u884c\u7684\u66f2\u7ebf\u3001\u5bfc\u51fa\u6587\u4ef6\u548c\u6d41\u7a0b\u65e5\u5fd7", None))
+#endif // QT_CONFIG(tooltip)
+        self.actionResultCurveWindow.setText(QCoreApplication.translate("MainWindow", u"\u6d4b\u8bd5\u7ed3\u679c\u66f2\u7ebf...", None))
+#if QT_CONFIG(tooltip)
+        self.actionResultCurveWindow.setToolTip(QCoreApplication.translate("MainWindow", u"\u91cd\u65b0\u6253\u5f00\u6700\u8fd1\u751f\u6210\u7684\u9009\u533a\u6d4b\u8bd5\u7ed3\u679c\u66f2\u7ebf", None))
+#endif // QT_CONFIG(tooltip)
         self.label_5.setText(QCoreApplication.translate("MainWindow", u"\u9009\u62e9\u4e32\u53e3\uff1a", None))
         self.comboBox_3.setItemText(0, QCoreApplication.translate("MainWindow", u"9600 bps", None))
         self.comboBox_3.setItemText(1, QCoreApplication.translate("MainWindow", u"19200 bps", None))
@@ -685,6 +783,15 @@ class Ui_MainWindow(object):
         ___qtablewidgetitem27.setText(QCoreApplication.translate("MainWindow", u"\u65b0\u5efa\u884c", None))
         ___qtablewidgetitem28 = self.tableWidget.verticalHeaderItem(13)
         ___qtablewidgetitem28.setText(QCoreApplication.translate("MainWindow", u"\u65b0\u5efa\u884c", None))
+
+        __sortingEnabled = self.tableWidget.isSortingEnabled()
+        self.tableWidget.setSortingEnabled(False)
+        ___qtablewidgetitem29 = self.tableWidget.item(0, 0)
+        ___qtablewidgetitem29.setText(QCoreApplication.translate("MainWindow", u"111111", None))
+        ___qtablewidgetitem30 = self.tableWidget.item(1, 0)
+        ___qtablewidgetitem30.setText(QCoreApplication.translate("MainWindow", u"222222", None))
+        self.tableWidget.setSortingEnabled(__sortingEnabled)
+
         self.rearAttenuationLabel.setText(QCoreApplication.translate("MainWindow", u"\u540e\u7ea7\u8870\u51cf", None))
         self.rearAttenuationEdit.setText(QCoreApplication.translate("MainWindow", u"0", None))
         self.label_2.setText(QCoreApplication.translate("MainWindow", u"\u524d\u7ea7\u8870\u51cf", None))
@@ -693,8 +800,13 @@ class Ui_MainWindow(object):
         self.pushButton_6.setText(QCoreApplication.translate("MainWindow", u"B3", None))
         self.pushButton_7.setText(QCoreApplication.translate("MainWindow", u"B4", None))
         self.pushButton_8.setText(QCoreApplication.translate("MainWindow", u"B5", None))
-        self.pushButton_13.setText(QCoreApplication.translate("MainWindow", u"\u4fdd\u5b58", None))
+#if QT_CONFIG(tooltip)
+        self.getCurve.setToolTip(QCoreApplication.translate("MainWindow", u"\u9009\u4e2d\u7ed3\u679c\u5355\u5143\u683c\u540e\u751f\u6210\u66f2\u7ebf\uff0c\u652f\u6301\u591a\u4e2a PN \u5bf9\u6bd4\u3001\u63d2\u503c\u548c\u5e73\u6ed1\u62df\u5408\uff1b\u6309 Ctrl \u53ef\u591a\u9009", None))
+#endif // QT_CONFIG(tooltip)
+        self.getCurve.setText(QCoreApplication.translate("MainWindow", u"\u751f\u6210\u66f2\u7ebf", None))
+        self.pushButton_13.setText(QCoreApplication.translate("MainWindow", u"\u5bfc\u51fa\u7ed3\u679c", None))
         self.menu.setTitle(QCoreApplication.translate("MainWindow", u"\u6587\u4ef6", None))
         self.menu_2.setTitle(QCoreApplication.translate("MainWindow", u"\u9009\u62e9\u9879\u76ee", None))
+        self.menuWindow.setTitle(QCoreApplication.translate("MainWindow", u"\u7a97\u53e3", None))
     # retranslateUi
 

@@ -9,6 +9,7 @@ from autotesting.application.instrument_connection_service import (
 from drivers.agilent_e8251a import AgilentE8251A
 from drivers.instrument_factory import SupportedInstrumentDriverFactory
 from drivers.keysight_n9020a import KeysightN9020A
+from drivers.keysight_n9030a import KeysightN9030A
 from drivers.rigol_dp832 import RigolDP832
 from drivers.unit_udp3305s_e import UniTUDP3305SE
 from tests.test_instrument_drivers import FakeVisaResource
@@ -30,6 +31,7 @@ class SupportedInstrumentDriverFactoryTest(unittest.TestCase):
         cases = (
             ("signal_source", "Agilent Technologies,E8251A,US1,A.01", AgilentE8251A),
             ("spectrum_analyzer", "Agilent Technologies,N9020A,MY1,A.02", KeysightN9020A),
+            ("spectrum_analyzer", "Agilent Technologies,N9030A,MY1,A.14.54", KeysightN9030A),
             ("power_supply", "UNI-T,UDP3305S-E,PS1,1.0", UniTUDP3305SE),
             ("power_supply", "RIGOL TECHNOLOGIES,DP832,DP1,1.0", RigolDP832),
         )

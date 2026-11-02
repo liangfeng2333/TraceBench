@@ -22,7 +22,7 @@ from autotesting.presentation.windows.list_edit_actions import ListEditActions, 
 from autotesting.application.workflow_editing import clone_steps, walk_steps
 from autotesting.domain.models import ConfigurationError, parse_serial_commands
 from autotesting.presentation.windows.workflow_controls import (
-    ActionPicker, ValueEditor, ConditionEditor, RuleEditor, MappingEditor, DependencyEditor, TableEditor, TableDefinitionEditor, MeasurementNameEditor)
+    ActionPicker, ValueEditor, ConditionEditor, RuleEditor, MappingEditor, DependencyEditor, TableEditor, TableDefinitionEditor, MeasurementNameEditor, DirectoryEditor, FilenameTemplateEditor)
 
 
 
@@ -81,6 +81,7 @@ class WorkflowEditorDialog(QDialog):
         policy_row.addWidget(self.initialization_combo)
         policy_row.addStretch()
         self.publish_button = QPushButton("保存到方法库…")
+        self.publish_button.setToolTip("立即发布到本机方法库；项目配置仍需在项目编辑窗口校验并保存")
         self.publish_button.clicked.connect(self.publish_method)
         policy_row.addWidget(self.publish_button)
         root.addLayout(policy_row)
@@ -175,7 +176,8 @@ class WorkflowEditorDialog(QDialog):
         self.status_label.setWordWrap(True)
         root.addWidget(self.status_label)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        self.buttons.button(QDialogButtonBox.StandardButton.Save).setText("保存流程")
+        self.buttons.button(QDialogButtonBox.StandardButton.Save).setText("应用到项目草稿")
+        self.buttons.button(QDialogButtonBox.StandardButton.Save).setToolTip("返回项目编辑窗口，校验并保存后才写入项目文件")
         self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
         self.buttons.accepted.connect(self.save_workflow)
         self.buttons.rejected.connect(self.reject)
@@ -412,12 +414,14 @@ class WorkflowEditorDialog(QDialog):
         labels = {entry["name"]:entry.get("label",entry["name"]) for entry in draft.get("inputs", [])}
         labels.update({"analyzerOffset":"主窗口后级衰减补偿", "frontAttenuation":"主窗口前级衰减补偿",
                        "measurementDelay":"额外测量延时"})
+        labels.update({"timestamp":"测试项开始时间", "date":"测试项开始日期", "time":"测试项开始时分秒",
+                       "PN":"当前 PN 管号", "item_id":"测试项 ID", "item_name":"测试项名称"})
         for entry in self._items.values():
             source = getattr(entry, "node", None)
             if not source: continue
             title = source.get("title") or ACTIONS[source["action"]].label
             if "target" in source: labels[source["target"]] = title + " · 结果"
-            if "frequency_target" in source: labels[source["frequency_target"]] = title + " · 峰值频率"
+            if "frequency_target" in source: labels[source["frequency_target"]] = title + " · 频率（Hz）"
             if "variable" in source:
                 labels[source["variable"]] = title + " · 当前次数 / 扫描值"
                 if source["action"] == "for_table":
@@ -436,6 +440,8 @@ class WorkflowEditorDialog(QDialog):
                 hidden = False
             elif field.key == "label" and node["action"] == "sample":
                 widget=MeasurementNameEditor(value)
+            elif field.key == "prefix" and node["action"] in {"analyzer_screenshot", "analyzer_read_trace"}:
+                widget = FilenameTemplateEditor(value, symbols, labels)
             elif field.key == "condition":
                 widget = ConditionEditor(str(value), symbols, labels, inputs)
             elif field.key == "parameters" and node["action"] in {"sample", "result"}:
@@ -463,6 +469,8 @@ class WorkflowEditorDialog(QDialog):
             elif field.kind == "commands":
                 widget = QPlainTextEdit(value if isinstance(value,str) else "\n".join(value))
                 widget.setMaximumHeight(120);widget.setPlaceholderText("AA 03 01 EE\nAA 03 02 EE")
+            elif field.kind == "directory":
+                widget = DirectoryEditor(value)
             elif field.key == "source" and node["action"] == "for_table":
                 widget = ScrollSafeComboBox()
                 for definition in draft.get("inputs",[]):
@@ -504,6 +512,20 @@ class WorkflowEditorDialog(QDialog):
         if node["action"]=="sample":
             self._fields["display"].changed.connect(self._column_visibility)
             self._column_visibility()
+        if node["action"] in {"analyzer_input", "analyzer_sweep", "analyzer_read_trace"}:
+            key = "save_csv" if node["action"] == "analyzer_read_trace" else "auto"
+            self._fields[key].changed.connect(self._spectrum_visibility)
+            self._spectrum_visibility()
+
+    def _spectrum_visibility(self):
+        kind = self._selected_node["action"]
+        if kind == "analyzer_input":
+            self.form.setRowVisible(self._fields["attenuation"], self._fields["auto"].value() is not True)
+        elif kind == "analyzer_sweep":
+            self.form.setRowVisible(self._fields["seconds"], self._fields["auto"].value() is not True)
+        elif kind == "analyzer_read_trace":
+            for key in ("directory", "prefix"):
+                self.form.setRowVisible(self._fields[key], self._fields["save_csv"].value() is not False)
 
     def _column_visibility(self):
         self.form.setRowVisible(self._fields["column"],self._fields["display"].value()=="points")

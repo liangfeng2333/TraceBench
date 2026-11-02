@@ -1,6 +1,8 @@
 """主窗口串口选择、连接及 Qt 串口会话的生命周期。"""
 
+from collections import deque
 from dataclasses import dataclass, field
+from datetime import datetime
 from threading import Event
 from typing import Any, Callable, Mapping, Optional, Sequence, Tuple
 
@@ -15,12 +17,23 @@ class _SerialSendRequest:
     is_cancelled: Callable[[], bool]
     done: Event = field(default_factory=Event)
     error: Optional[Exception] = None
+    manual: bool = False
+
+
+@dataclass(frozen=True)
+class SerialTrafficRecord:
+    timestamp: datetime
+    direction: str
+    payload: bytes
 
 
 class SerialPortController(QObject):
     settings_changed = Signal()
     message = Signal(str)
     error = Signal(str)
+    state_changed = Signal()
+    traffic_recorded = Signal(object)
+    manual_send_finished = Signal(str)
     _send_requested = Signal(object)
     _send_finished = Signal(object)
 
@@ -44,6 +57,7 @@ class SerialPortController(QObject):
         self._opening = False
         self._closing = False
         self._send_request: Optional[_SerialSendRequest] = None
+        self.traffic_history = deque(maxlen=2000)
         self._command_index = 0
         self._payload = b""
         self._queued_bytes = 0
@@ -56,6 +70,7 @@ class SerialPortController(QObject):
         self._send_poll.timeout.connect(self._check_send_cancelled)
         self._send_requested.connect(self._start_send, Qt.ConnectionType.QueuedConnection)
         self.serial_port.bytesWritten.connect(self._on_bytes_written)
+        self.serial_port.readyRead.connect(self._read_available_data)
         saved_port = settings.get("serial_port", "")
         self._preferred_port = saved_port if isinstance(saved_port, str) else ""
 
@@ -123,6 +138,42 @@ class SerialPortController(QObject):
         self.baud_selector.setEnabled(self._enabled and not opened)
         self.toggle_button.setEnabled(self._enabled and (opened or self.port_selector.count() > 0))
         self.toggle_button.setText("关闭串口" if opened else "打开串口")
+        self.state_changed.emit()
+
+    @property
+    def is_sending(self) -> bool:
+        return self._send_request is not None
+
+    @property
+    def manual_send_block_reason(self) -> str:
+        if not self.serial_port.isOpen():
+            return "请先在主窗口打开串口"
+        if not self._enabled:
+            return "测试运行或退出期间暂停手动发送"
+        if self.is_sending:
+            return "串口正在发送，请稍候"
+        return ""
+
+    def send_manual(self, payload: bytes) -> None:
+        """复用现有发送队列，异步完成手动发送，不阻塞界面。"""
+        reason = self.manual_send_block_reason
+        if reason:
+            raise RuntimeError(reason)
+        if not payload:
+            raise ValueError("请输入要发送的数据")
+        self._start_send(_SerialSendRequest((payload,), lambda: False, manual=True))
+
+    def _record_traffic(self, direction: str, payload: bytes) -> None:
+        if payload:
+            record = SerialTrafficRecord(datetime.now(), direction, payload)
+            self.traffic_history.append(record)
+            self.traffic_recorded.emit(record)
+
+    def clear_traffic(self) -> None:
+        self.traffic_history.clear()
+
+    def _read_available_data(self) -> None:
+        self._record_traffic("RX", bytes(self.serial_port.readAll()))
 
     def toggle_connection(self) -> None:
         if not self._enabled:
@@ -212,6 +263,7 @@ class SerialPortController(QObject):
         self._send_request = request
         self._command_index = 0
         self._send_poll.start()
+        self.state_changed.emit()
         self._send_next_command()
 
     def _check_send_cancelled(self) -> bool:
@@ -250,7 +302,10 @@ class SerialPortController(QObject):
             self._finish_send(RuntimeError(f"第 {self._command_index + 1} 条指令写入失败: {exc}"))
 
     def _on_bytes_written(self, count: int) -> None:
-        if self._send_request is None or self._check_send_cancelled():
+        if self._send_request is None:
+            return
+        self._record_traffic("TX", self._payload[self._written_bytes:self._written_bytes + count])
+        if self._check_send_cancelled():
             return
         self._written_bytes += count
         if self._written_bytes < self._queued_bytes:
@@ -278,6 +333,9 @@ class SerialPortController(QObject):
         request.error = error
         request.done.set()
         self._send_finished.emit(request)
+        self.state_changed.emit()
+        if request.manual:
+            self.manual_send_finished.emit(str(error) if error else "")
 
     def close(self) -> None:
         self._closing = True

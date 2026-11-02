@@ -15,6 +15,7 @@ from autotesting.application.workflow_schema import CATEGORIES, search_actions
 from autotesting.domain.models import ConfigurationError
 from autotesting.presentation.windows.workflow_expression_edit import ExpressionEdit
 from autotesting.presentation.windows.combo_wheel_guard import ScrollSafeComboBox
+from autotesting.application.workflow_text import RUNTIME_TEXT_DEFAULTS
 
 
 class ActionPicker(QDialog):
@@ -80,6 +81,33 @@ class ActionPicker(QDialog):
         if item and item.flags() & Qt.ItemFlag.ItemIsEnabled:
             self.selected_action = item.data(Qt.ItemDataRole.UserRole)
             self.accept()
+
+
+class DirectoryEditor(QWidget):
+    """电脑本地保存目录，保留手工路径输入和浏览选择两种方式。"""
+
+    def __init__(self, value="", parent=None):
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.edit = QLineEdit(value)
+        self.edit.setPlaceholderText("留空保存到应用数据目录下的 captures")
+        layout.addWidget(self.edit, 1)
+        self.browse = QPushButton("浏览…")
+        self.browse.clicked.connect(self._browse)
+        layout.addWidget(self.browse)
+
+    def _browse(self):
+        from PySide6.QtWidgets import QFileDialog
+        path = QFileDialog.getExistingDirectory(self, "选择电脑保存目录", self.text())
+        if path:
+            self.setText(path)
+
+    def text(self):
+        return self.edit.text()
+
+    def setText(self, text):
+        self.edit.setText(text)
 
 
 class ValueEditor(QWidget):
@@ -156,6 +184,9 @@ class ValueEditor(QWidget):
         self.reference.clear()
         for key, info in self.symbols.items():
             if (key in self.input_names) != (mode == "input"):
+                continue
+            if self.choices and key in RUNTIME_TEXT_DEFAULTS:
+                # 时间、管号等公共文本不能充当门限模式、仪器模式等枚举选项。
                 continue
             if self.expected and info.kind not in {self.expected, "unknown"}:
                 continue
@@ -255,6 +286,45 @@ class ValueEditor(QWidget):
             self.feedback.setStyleSheet("color:#bd2525")
             self.feedback.setText(str(exc))
             self.feedback.setVisible(True)
+
+
+class FilenameTemplateEditor(QWidget):
+    def __init__(self, value, symbols, labels, parent=None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.edit = QLineEdit(value)
+        self.edit.setPlaceholderText("例如：{PN}_{item_name}_{timestamp}_{freq:.3f}")
+        self.edit.setToolTip("支持 {变量名}、{数值:.3f}、{选项:label}；时间取本测试项开始时刻")
+        layout.addWidget(self.edit)
+        row = QHBoxLayout()
+        self.variables = ScrollSafeComboBox()
+        self.variables.addItem("选择要插入的变量", None)
+        for key, info in symbols.items():
+            if info.kind in {"number", "boolean", "text", "unknown"}:
+                self.variables.addItem(f"{labels.get(key, key)} · {{{key}}}", key)
+        self.variables.setMinimumContentsLength(10)
+        self.variables.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.variables.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        row.addWidget(self.variables, 1)
+        self.insert_button = QPushButton("插入变量")
+        self.insert_button.setEnabled(False)
+        self.variables.currentIndexChanged.connect(lambda _index: self.insert_button.setEnabled(bool(self.variables.currentData())))
+        self.insert_button.clicked.connect(self._insert)
+        row.addWidget(self.insert_button)
+        layout.addLayout(row)
+
+    def _insert(self):
+        name = self.variables.currentData()
+        if name:
+            self.edit.insert("{" + name + "}")
+            self.edit.setFocus()
+
+    def text(self):
+        return self.edit.text()
+
+    def setText(self, text):
+        self.edit.setText(text)
 
 
 class MeasurementNameEditor(QWidget):

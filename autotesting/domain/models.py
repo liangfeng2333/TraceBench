@@ -37,11 +37,12 @@ def parse_serial_commands(value: Any) -> Tuple[bytes, ...]:
 
 @dataclass(frozen=True)
 class PowerControl:
-    """测试项前后的可选电源动作；电压单位为 V。"""
+    """测试项前后的可选电源动作；电压单位为 V，限流单位为 A。"""
 
     enabled: bool = False
     channel: int = 1
     voltage: float = 0.0
+    current: Optional[float] = None
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> "PowerControl":
@@ -50,6 +51,7 @@ class PowerControl:
         enabled = data.get("Enabled", False)
         channel = data.get("Channel", 1)
         voltage = data.get("Voltage", 0.0)
+        current = data.get("Current")
         if not isinstance(enabled, bool):
             raise ConfigurationError("电源控制 Enabled 必须是布尔值")
         if type(channel) is not int or channel not in (1, 2, 3):
@@ -57,10 +59,17 @@ class PowerControl:
         if (isinstance(voltage, bool) or not isinstance(voltage, (int, float))
                 or not math.isfinite(voltage) or voltage < 0):
             raise ConfigurationError("电源电压必须是非负的有限数值（V）")
-        return cls(enabled, channel, float(voltage))
+        if current is not None and (
+                isinstance(current, bool) or not isinstance(current, (int, float))
+                or not math.isfinite(current) or current < 0):
+            raise ConfigurationError("电源限流必须是非负的有限数值（A）")
+        return cls(enabled, channel, float(voltage), float(current) if current is not None else None)
 
     def to_mapping(self) -> Dict[str, Any]:
-        return {"Enabled": self.enabled, "Channel": self.channel, "Voltage": self.voltage}
+        result = {"Enabled": self.enabled, "Channel": self.channel, "Voltage": self.voltage}
+        if self.current is not None:
+            result["Current"] = self.current
+        return result
 
 
 @dataclass(frozen=True)

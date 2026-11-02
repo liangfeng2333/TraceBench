@@ -18,6 +18,7 @@ class FakeVisaResource:
         self.writes = []
         self.queries = []
         self.closed = False
+        self.ren_operations = []
 
     def write(self, command: str) -> int:
         self.writes.append(command)
@@ -35,6 +36,9 @@ class FakeVisaResource:
 
     def close(self) -> None:
         self.closed = True
+
+    def control_ren(self, mode):
+        self.ren_operations.append(mode)
 
 
 class AgilentE8251ATest(unittest.TestCase):

@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QPlainTextEdit,
 
 
 class WorkflowLogDialog(QDialog):
-    def __init__(self, result, parent=None):
+    def __init__(self, result, parent=None, *, focus_results=False):
         super().__init__(parent)
         self.setWindowTitle("流程执行日志 · " + result.get("name", ""))
         self.resize(900, 620)
@@ -42,6 +42,11 @@ class WorkflowLogDialog(QDialog):
             f"{'复用' if entry.get('reused') else '执行'} · {entry.get('reason', '')}"
             for entry in metadata.get("instrument_actions", [])) or "此记录没有仪器状态操作。")
         tabs.addTab(instruments, "仪器状态")
+        if metadata.get("spectrum_traces") or metadata.get("artifacts"):
+            from autotesting.presentation.windows.spectrum_results_widget import SpectrumResultsWidget
+            tabs.addTab(SpectrumResultsWidget(metadata.get("spectrum_traces", []), metadata.get("artifacts", [])), "曲线与文件")
+            if focus_results:
+                tabs.setCurrentIndex(tabs.count() - 1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.button(QDialogButtonBox.StandardButton.Close).setText("关闭")
         buttons.rejected.connect(self.reject)

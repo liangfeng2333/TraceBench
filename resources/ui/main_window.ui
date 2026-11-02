@@ -6,7 +6,7 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>810</width>
+    <width>783</width>
     <height>643</height>
    </rect>
   </property>
@@ -545,13 +545,22 @@
          </size>
         </property>
         <layout class="QGridLayout" name="gridLayout">
+         <item row="0" column="1">
+          <widget class="Line" name="line_2">
+           <property name="orientation">
+            <enum>Qt::Orientation::Vertical</enum>
+           </property>
+          </widget>
+         </item>
          <item row="0" column="0">
           <widget class="QTableWidget" name="tableWidget">
+           <property name="contextMenuPolicy">
+            <enum>Qt::ContextMenuPolicy::ActionsContextMenu</enum>
+           </property>
            <property name="styleSheet">
-            <string notr="true">alternate-background-color: rgb(12, 182, 255);
-
-gridline-color: rgb(76, 76, 76);
-selection-background-color: rgb(255, 170, 127);</string>
+            <string notr="true">alternate-background-color: rgb(201, 199, 255);
+gridline-color: rgb(141, 141, 141);
+selection-background-color: rgb(85, 170, 255)</string>
            </property>
            <property name="frameShadow">
             <enum>QFrame::Shadow::Sunken</enum>
@@ -564,6 +573,12 @@ selection-background-color: rgb(255, 170, 127);</string>
            </property>
            <property name="alternatingRowColors">
             <bool>true</bool>
+           </property>
+           <property name="selectionMode">
+            <enum>QAbstractItemView::SelectionMode::ExtendedSelection</enum>
+           </property>
+           <property name="selectionBehavior">
+            <enum>QAbstractItemView::SelectionBehavior::SelectItems</enum>
            </property>
            <property name="gridStyle">
             <enum>Qt::PenStyle::SolidLine</enum>
@@ -725,6 +740,16 @@ selection-background-color: rgb(255, 170, 127);</string>
              <string>新建列</string>
             </property>
            </column>
+           <item row="0" column="0">
+            <property name="text">
+             <string>111111</string>
+            </property>
+           </item>
+           <item row="1" column="0">
+            <property name="text">
+             <string>222222</string>
+            </property>
+           </item>
           </widget>
          </item>
          <item row="0" column="2">
@@ -735,9 +760,9 @@ selection-background-color: rgb(255, 170, 127);</string>
              <height>0</height>
             </size>
            </property>
-           <layout class="QVBoxLayout" name="verticalLayout_6">
+           <layout class="QVBoxLayout" name="verticalLayout_7">
             <item>
-             <layout class="QVBoxLayout" name="verticalLayout_5">
+             <layout class="QVBoxLayout" name="verticalLayout_6">
               <item>
                <widget class="QLabel" name="rearAttenuationLabel">
                 <property name="text">
@@ -761,6 +786,10 @@ selection-background-color: rgb(255, 170, 127);</string>
                 </property>
                </widget>
               </item>
+             </layout>
+            </item>
+            <item>
+             <layout class="QVBoxLayout" name="verticalLayout_5">
               <item>
                <widget class="QLabel" name="label_2">
                 <property name="sizePolicy">
@@ -793,6 +822,19 @@ selection-background-color: rgb(255, 170, 127);</string>
                 </property>
                </widget>
               </item>
+              <item>
+               <spacer name="verticalSpacer">
+                <property name="orientation">
+                 <enum>Qt::Orientation::Vertical</enum>
+                </property>
+                <property name="sizeHint" stdset="0">
+                 <size>
+                  <width>20</width>
+                  <height>40</height>
+                 </size>
+                </property>
+               </spacer>
+              </item>
              </layout>
             </item>
             <item>
@@ -806,7 +848,7 @@ selection-background-color: rgb(255, 170, 127);</string>
               <property name="minimumSize">
                <size>
                 <width>0</width>
-                <height>20</height>
+                <height>26</height>
                </size>
               </property>
               <property name="maximumSize">
@@ -831,7 +873,7 @@ selection-background-color: rgb(255, 170, 127);</string>
               <property name="minimumSize">
                <size>
                 <width>0</width>
-                <height>20</height>
+                <height>26</height>
                </size>
               </property>
               <property name="maximumSize">
@@ -856,7 +898,7 @@ selection-background-color: rgb(255, 170, 127);</string>
               <property name="minimumSize">
                <size>
                 <width>0</width>
-                <height>20</height>
+                <height>26</height>
                </size>
               </property>
               <property name="maximumSize">
@@ -881,7 +923,7 @@ selection-background-color: rgb(255, 170, 127);</string>
               <property name="minimumSize">
                <size>
                 <width>0</width>
-                <height>20</height>
+                <height>26</height>
                </size>
               </property>
               <property name="maximumSize">
@@ -906,7 +948,7 @@ selection-background-color: rgb(255, 170, 127);</string>
               <property name="minimumSize">
                <size>
                 <width>0</width>
-                <height>20</height>
+                <height>26</height>
                </size>
               </property>
               <property name="maximumSize">
@@ -921,33 +963,36 @@ selection-background-color: rgb(255, 170, 127);</string>
              </widget>
             </item>
             <item>
-             <spacer name="verticalSpacer">
+             <spacer name="verticalSpacer_2">
               <property name="orientation">
                <enum>Qt::Orientation::Vertical</enum>
               </property>
               <property name="sizeHint" stdset="0">
                <size>
                 <width>20</width>
-                <height>34</height>
+                <height>40</height>
                </size>
               </property>
              </spacer>
             </item>
             <item>
+             <widget class="QPushButton" name="getCurve">
+              <property name="toolTip">
+               <string>选中结果单元格后生成曲线，支持多个 PN 对比、插值和平滑拟合；按 Ctrl 可多选</string>
+              </property>
+              <property name="text">
+               <string>生成曲线</string>
+              </property>
+             </widget>
+            </item>
+            <item>
              <widget class="QPushButton" name="pushButton_13">
               <property name="text">
-               <string>保存</string>
+               <string>导出结果</string>
               </property>
              </widget>
             </item>
            </layout>
-          </widget>
-         </item>
-         <item row="0" column="1">
-          <widget class="Line" name="line_2">
-           <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
-           </property>
           </widget>
          </item>
         </layout>
@@ -962,7 +1007,7 @@ selection-background-color: rgb(255, 170, 127);</string>
     <rect>
      <x>0</x>
      <y>0</y>
-     <width>810</width>
+     <width>783</width>
      <height>33</height>
     </rect>
    </property>
@@ -977,8 +1022,15 @@ selection-background-color: rgb(255, 170, 127);</string>
      <string>文件</string>
     </property>
     <addaction name="actiondaoru"/>
+    <addaction name="actionExportConfig"/>
+    <addaction name="actionExportAllConfigs"/>
+    <addaction name="separator"/>
     <addaction name="actionNewConfig"/>
     <addaction name="actionEditConfig"/>
+    <addaction name="separator"/>
+    <addaction name="actionManageMethods"/>
+    <addaction name="separator"/>
+    <addaction name="actionExportResults"/>
     <addaction name="actionExportHistory"/>
    </widget>
    <widget class="QMenu" name="menu_2">
@@ -986,8 +1038,18 @@ selection-background-color: rgb(255, 170, 127);</string>
      <string>选择项目</string>
     </property>
    </widget>
+   <widget class="QMenu" name="menuWindow">
+    <property name="title">
+     <string>窗口</string>
+    </property>
+    <addaction name="actionSerialWindow"/>
+    <addaction name="actionShortcutWindow"/>
+    <addaction name="actionButtonResult"/>
+    <addaction name="actionResultCurveWindow"/>
+   </widget>
    <addaction name="menu"/>
    <addaction name="menu_2"/>
+   <addaction name="menuWindow"/>
   </widget>
   <widget class="QStatusBar" name="statusbar"/>
   <action name="actiondaoru1">
@@ -997,7 +1059,10 @@ selection-background-color: rgb(255, 170, 127);</string>
   </action>
   <action name="actiondaoru">
    <property name="text">
-    <string>导入</string>
+    <string>导入项目配置...</string>
+   </property>
+   <property name="toolTip">
+    <string>将外部 YAML 中的项目合并到本机固定的 projects.yaml，不改动导入源文件</string>
    </property>
   </action>
   <action name="actionproj">
@@ -1007,17 +1072,110 @@ selection-background-color: rgb(255, 170, 127);</string>
   </action>
   <action name="actionEditConfig">
    <property name="text">
-    <string>编辑配置...</string>
+    <string>编辑当前项目配置...</string>
+   </property>
+   <property name="toolTip">
+    <string>修改当前项目，校验并保存后写入本机项目库 projects.yaml</string>
    </property>
   </action>
   <action name="actionNewConfig">
    <property name="text">
-    <string>新建配置...</string>
+    <string>新建项目配置...</string>
+   </property>
+   <property name="toolTip">
+    <string>以当前项目为模板，在本机项目库 projects.yaml 中新增一个项目</string>
+   </property>
+  </action>
+  <action name="actionExportConfig">
+   <property name="text">
+    <string>导出当前项目配置...</string>
+   </property>
+   <property name="toolTip">
+    <string>导出当前项目及完整流程快照，不改变当前文件和方法库</string>
+   </property>
+  </action>
+  <action name="actionExportAllConfigs">
+   <property name="text">
+    <string>导出全部项目配置...</string>
+   </property>
+   <property name="toolTip">
+    <string>将本机项目库中的全部项目导出为一个 YAML 副本</string>
+   </property>
+  </action>
+  <action name="actionManageMethods">
+   <property name="text">
+    <string>管理自定义方法...</string>
+   </property>
+  </action>
+  <action name="actionExportResults">
+   <property name="text">
+    <string>导出测试结果...</string>
+   </property>
+   <property name="toolTip">
+    <string>导出当前项目完整结果表为 CSV</string>
    </property>
   </action>
   <action name="actionExportHistory">
    <property name="text">
     <string>导出测试历史...</string>
+   </property>
+  </action>
+  <action name="actionSerialWindow">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>串口窗口</string>
+   </property>
+  </action>
+  <action name="actionShortcutWindow">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>快捷键窗口</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+H</string>
+   </property>
+   <property name="shortcutContext">
+    <enum>Qt::ShortcutContext::ApplicationShortcut</enum>
+   </property>
+   <property name="autoRepeat">
+    <bool>false</bool>
+   </property>
+  </action>
+  <action name="actionTestSelectedCell">
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>测试选中单元格</string>
+   </property>
+   <property name="toolTip">
+    <string>按当前选中单元格的 PN 管号执行该列所属测试项；多结果测试项会更新对应的全部结果列。</string>
+   </property>
+  </action>
+  <action name="actionButtonResult">
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>最近按钮结果...</string>
+   </property>
+   <property name="toolTip">
+    <string>查看最近一次按钮执行的曲线、导出文件和流程日志</string>
+   </property>
+  </action>
+  <action name="actionResultCurveWindow">
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>测试结果曲线...</string>
+   </property>
+   <property name="toolTip">
+    <string>重新打开最近生成的选区测试结果曲线</string>
    </property>
   </action>
  </widget>

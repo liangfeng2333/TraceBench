@@ -6,6 +6,7 @@
 from drivers.agilent_e8251a import AgilentE8251A
 from drivers.instrument_factory import SupportedInstrumentDriverFactory, UnsupportedInstrumentError
 from drivers.keysight_n9020a import KeysightN9020A
+from drivers.keysight_n9030a import KeysightN9030A
 from drivers.pyvisa_connector import PyVisaConnectionError, PyVisaInstrumentConnector
 from drivers.rigol_dp832 import RigolDP832
 from drivers.scpi_instrument import (
@@ -21,6 +22,7 @@ __all__ = [
     "InstrumentDriverError",
     "InstrumentIdentity",
     "KeysightN9020A",
+    "KeysightN9030A",
     "PowerMeasurement",
     "PyVisaConnectionError",
     "PyVisaInstrumentConnector",

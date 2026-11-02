@@ -125,6 +125,10 @@ for key, (label, device, _method, definitions) in INSTRUMENT_STEPS.items():
     ACTIONS[key] = Action(label, tuple(fields), category=category, description=f"{label}，按表单填写设置值或选择流程参数。",
         keywords=(key, "RF" if key == "source_output" else "", "PN" if "相噪" in label else ""))
 
+ACTIONS["analyzer_scale"] = replace(ACTIONS["analyzer_scale"],
+    description="设置频谱仪对数纵轴每格电平，单位 dB/div，默认 10，范围 0.1～20。参考电平保持原设置。",
+    keywords=("Scale", "刻度", "每格", "纵轴", "dB/div", "平坦度"))
+
 # 技术性辅助节点不出现在添加列表中；新模板不使用这些节点。
 for key in ("guard", "validate_parameters", "read_parameter", "module", "module_output", "output", "record", "preset", "statistic_input", "channel_samples"):
     ACTIONS[key] = replace(ACTIONS[key], hidden=True)
@@ -151,6 +155,87 @@ ACTIONS["analyzer_configure"] = Action("设置频谱参数", (
     Field("reference","参考电平",default="20",unit="dBm")), category="频谱仪",
     description="一次填写中心频率、频宽和参考电平。循环内可单独使用设置中心频率步骤。",keywords=("频谱","中心","频率","频宽"))
 ACTIONS.pop("guard")
+
+# 频谱采集步骤返回独立的频率和电平列表，供后续统计、记录及导出使用。
+TRACE_NUMBER = Field("trace", "迹线编号", default="1")
+REFRESH_WAIT = Field("seconds", "采集前等待刷新", default="0.2 + measurementDelay", unit="s")
+FREQUENCY_RESULT = Field("frequency_target", "保存频率（Hz）", "name", "frequencies")
+SPECTRUM_ACTIONS = {
+    "analyzer_trace_display": Action("迹线显示 / 隐藏", (TRACE_NUMBER,
+        Field("enabled", "显示迹线", "bool", True)),
+        description="控制指定 Trace 的显示；隐藏时保留原来的更新状态。"),
+    "analyzer_trace_update": Action("迹线更新开关", (TRACE_NUMBER,
+        Field("enabled", "更新迹线", "bool", True)),
+        description="关闭更新以冻结指定 Trace，其他迹线继续扫描；显示状态保持原设置。"),
+    "analyzer_trace_restart": Action("迹线重新累积", (TRACE_NUMBER,),
+        description="按当前迹线模式重新开始采集，保留显示和更新开关。冻结时需重新开启更新才能继续累积；仪器共用的平均/保持计数可能同时重启。"),
+    "analyzer_trace_copy": Action("复制迹线", (
+        Field("source_trace", "源迹线编号", default="1"),
+        Field("destination_trace", "目标迹线编号", default="2")),
+        description="将源迹线复制到另一条 Trace，目标设为显示且停止更新，作为参考线。源迹线状态不变。"),
+    "analyzer_frequency_range": Action("设置扫描起止频率", (
+        Field("start", "起始频率", default="1000", unit="MHz"),
+        Field("stop", "终止频率", default="2000", unit="MHz"))),
+    "analyzer_input": Action("设置输入衰减和前置放大器", (
+        Field("auto", "自动输入衰减", "bool", True),
+        Field("attenuation", "手动输入衰减", default="10", unit="dB"),
+        Field("preamp", "前置放大器", "bool", False))),
+    "analyzer_detector": Action("设置检波方式", (TRACE_NUMBER,
+        Field("detector", "检波方式", "choice", "POS", (
+            ("自动", "AUTO"), ("正峰值", "POS"), ("负峰值", "NEG"),
+            ("采样", "SAMP"), ("平均", "AVER"), ("正常", "NORM"))))),
+    "analyzer_trace_mode": Action("设置迹线模式", (TRACE_NUMBER,
+        Field("mode", "迹线模式", "choice", "WRIT", (
+            ("实时 / 清除写入", "WRIT"), ("最大保持", "MAXH"), ("最小保持", "MINH"), ("平均", "AVER"))),
+        Field("count", "平均 / 保持次数", default="10"),
+        Field("clear", "重新开始累积", "bool", True)),
+        description="连续扫描下保持会持续累积；平均次数控制平滑程度。重新开始累积会同时重启平均和保持计数。"),
+    "analyzer_sweep": Action("设置扫描时间和点数", (
+        Field("auto", "自动扫描时间", "bool", True),
+        Field("seconds", "手动扫描时间", default="0.1", unit="s"),
+        Field("points", "扫描点数（2～20001）", default="1001"))),
+    "analyzer_near_peak": Action("读取指定频率附近的峰值", (
+        Field("frequency", "目标频率", default="1400", unit="MHz"),
+        Field("width", "搜索窗口总宽度", default="1", unit="MHz"),
+        TRACE_NUMBER, REFRESH_WAIT, Field("target", "保存峰值电平（dBm）", "name", "peakPower"),
+        Field("frequency_target", "保存峰值频率（Hz）", "name", "peakFrequency")),
+        description="在当前已扫描曲线的目标频率窗口内取最大电平，不改变扫描范围。窗口须完整落在扫描范围内。"),
+    "analyzer_find_peaks": Action("搜索频段内多个峰值", (
+        Field("start", "搜索起始频率", default="1000", unit="MHz"),
+        Field("stop", "搜索终止频率", default="2000", unit="MHz"),
+        Field("exclude", "排除频段列表（MHz）[起点, 终点, …]", default="[]"),
+        Field("threshold", "最低峰值电平", default="-100", unit="dBm"),
+        Field("separation", "最小峰间距", default="0.1", unit="MHz"),
+        Field("count", "最多保留峰数", default="20"), TRACE_NUMBER, REFRESH_WAIT,
+        Field("target", "保存峰值电平列表（dBm）", "name", "peakPowers"), FREQUENCY_RESULT),
+        description="排除主信号频段后查找局部峰值，按电平从高到低输出；无峰值时返回空列表。"),
+    "analyzer_read_trace": Action("读取完整频谱曲线", (TRACE_NUMBER, REFRESH_WAIT,
+        Field("target", "保存电平列表（dBm）", "name", "tracePowers"), FREQUENCY_RESULT,
+        Field("save_csv", "同时保存 CSV 到电脑", "bool", False),
+        Field("directory", "电脑保存目录（留空使用应用数据目录）", "directory", ""),
+        Field("prefix", "文件名前缀（支持变量）", "text", "spectrum")),
+        description="读取频率和电平列表，并随测试结果保留曲线；可另存 CSV。"),
+    "analyzer_screenshot": Action("保存截图", (
+        Field("format", "仪器截图格式", "choice", "auto", (("自动识别", "auto"), ("PNG 文件传输", "png"), ("GIF 文件传输", "gif"))),
+        Field("directory", "电脑保存目录（留空使用应用数据目录）", "directory", ""),
+        Field("prefix", "文件名前缀（支持变量）", "text", "screenshot"),
+        Field("seconds", "传输超时", default="15", unit="s")),
+        description="在仪器端保存 PNG/GIF 后传回电脑。自动按厂家与产品系列识别；未知系列可手动选格式。文件名自动附加测试项、时间和唯一编号。"),
+}
+for key, action in SPECTRUM_ACTIONS.items():
+    ACTIONS[key] = replace(action, category="频谱仪", keywords=(key, "杂散", "谐波", "曲线", "截图"))
+ACTIONS["source_sweep"] = Action("信号源配置扫频", (
+    Field("start", "起始频率", default="1000", unit="MHz"),
+    Field("stop", "终止频率", default="2000", unit="MHz"),
+    Field("power", "输出功率", default="-40", unit="dBm"),
+    Field("points", "扫描点数（2～1601）", default="101"),
+    Field("dwell", "每点驻留时间", default="0.01", unit="s"),
+    Field("spacing", "频率间隔", "choice", "LIN", (("线性", "LIN"), ("对数", "LOG"))),
+    Field("continuous", "连续重复扫描", "bool", True),
+    Field("start_immediately", "配置后启动扫描", "bool", True)), category="信号源",
+    description="配置仪器内部步进扫频，RF 输出沿用已有开关状态；可先配置再开启 RF。驻留时间步进 1 ms。单次扫描时应先开启 RF。后续设置信号源频率会恢复定频。",
+    keywords=("扫频", "步进", "线性", "对数", "sweep"))
+SPECIAL_INSTRUMENT_ACTIONS = {*SPECTRUM_ACTIONS, "source_sweep"}
 
 
 def search_actions(query="", category=None):
@@ -189,6 +274,8 @@ def action_summary(node):
 
 
 def expression_kind(action, field):
+    if action == "analyzer_find_peaks" and field == "exclude":
+        return "list"
     if action == "set" or action == "read_parameter" and field == "default":
         return None
     if action in {"if", "require"}:

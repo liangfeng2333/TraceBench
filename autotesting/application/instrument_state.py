@@ -2,6 +2,8 @@
 
 from threading import RLock
 
+from autotesting.application.instrument_test_session import InstrumentTestSession
+
 
 class InstrumentStateManager:
     def __init__(self, provider, wait=None):
@@ -13,6 +15,16 @@ class InstrumentStateManager:
         self._force_pending = False
         self._forced_this_item = set()
         self._lock = RLock()
+        self.test_session = InstrumentTestSession()
+
+    def begin_test_session(self):
+        self.test_session.begin()
+
+    def finish_test_session(self):
+        try:
+            return self.test_session.finish()
+        finally:
+            self.invalidate(reason="测试结束，已归还面板操作")
 
     def begin_item(self, policy="auto"):
         self.events = []
@@ -41,6 +53,7 @@ class InstrumentStateManager:
             if self._force_pending and key not in self._forced_this_item:
                 previous.invalidate("强制初始化")
                 self._forced_this_item.add(key)
+            self.test_session.prepare(key, raw)
             return previous
 
     def signal_source(self):
@@ -56,10 +69,11 @@ class InstrumentStateManager:
 class _TrackedInstrument:
     # 只缓存明确为幂等配置的操作。采集、触发和查询始终实际执行。
     SETTERS = {"set_frequency_hz", "set_power_dbm", "set_output", "set_modulation_output",
-               "set_center_frequency_hz", "set_span_hz", "set_reference_level_dbm",
+               "set_center_frequency_hz", "set_span_hz", "set_reference_level_dbm", "set_scale_db_per_division",
                "set_amplitude_offset_db", "set_resolution_bandwidth_hz", "set_video_bandwidth_hz",
                "set_continuous_sweep", "set_phase_noise_decade_table", "set_phase_noise_averaging",
                "set_voltage"}
+    TRACE_OPERATIONS = {"set_trace_display", "set_trace_update", "restart_trace", "copy_trace"}
 
     def __init__(self, manager, key, raw):
         self.manager, self.key, self.raw = manager, key, raw
@@ -73,6 +87,9 @@ class _TrackedInstrument:
             self.cache.clear()
             self.ready = self.key == "power_supply"
             self.reason = reason
+            invalidate_axes = getattr(self.raw, "invalidate_trace_axes", None)
+            if self.key == "spectrum_analyzer" and callable(invalidate_axes):
+                invalidate_axes()
 
     def _event(self, operation, reused=False):
         self.manager.events.append({"instrument": self.key, "operation": operation,
@@ -85,6 +102,7 @@ class _TrackedInstrument:
                 return False
             try:
                 self.raw.preset()
+                self.manager.test_session.suspend(self.raw)
             except Exception:
                 self.invalidate("复位失败")
                 raise
@@ -110,13 +128,27 @@ class _TrackedInstrument:
                     if name in {"write", "query", "read"}:
                         # 原始指令可能改变模式或测量状态；指令序列执行期间不插入复位。
                         self.invalidate("原始 SCPI 指令")
-                        return member(*args, **kwargs)
+                        result = member(*args, **kwargs)
+                        if name == "write" and args:
+                            command = str(args[0]).strip().upper().lstrip(":")
+                            if "?" not in command and command.startswith(("*RST", "SYST:PRES", "SYSTEM:PRESET", "INST:SEL", "INSTRUMENT:SELECT")):
+                                self.manager.test_session.suspend(self.raw)
+                        return result
                     closing_output = name in {"set_output", "set_modulation_output"} and args and args[-1] is False
-                    if not closing_output:
+                    if name in self.TRACE_OPERATIONS | {"read_spectrum_trace"} and self.reason != "强制初始化":
+                        # 用户明确操作当前迹线时继承仪器现状，避免首次访问预置掉参考线。
+                        self.ready = True
+                    # 截图必须保留仪器当前画面，不能为了首次访问先执行预置。
+                    if not closing_output and name != "screenshot":
                         self._initialize()
                     channel = args[0] if self.key == "power_supply" and name in self.SETTERS else None
                     cache_key = (name, channel)
                     signature = (args, tuple(sorted(kwargs.items())))
+                    if name in self.TRACE_OPERATIONS:
+                        # 清除、复制每次都执行；复制和迹线类型命令会联动更新/显示状态。
+                        result = member(*args, **kwargs)
+                        self._event(name)
+                        return result
                     if name in self.SETTERS:
                         if self.cache.get(cache_key) == signature:
                             self._event(name, True)
@@ -130,6 +162,7 @@ class _TrackedInstrument:
                             self._event(name, True)
                             return False
                         member(*args, **kwargs)
+                        self.manager.test_session.suspend(self.raw)
                         self.cache.clear()
                         self.cache["mode"] = name
                         self._event(name)
@@ -144,6 +177,18 @@ class _TrackedInstrument:
                         result = member(*args, **kwargs)
                         for setter, value in (("set_frequency_hz", frequency), ("set_power_dbm", power), ("set_output", False)):
                             self.cache[(setter, None)] = ((value,), ())
+                        return result
+                    if name == "configure_frequency_sweep":
+                        # 扫频改变频率模式和功率，后续定频步骤不能复用扫频前的缓存。
+                        self.cache.clear()
+                        result = member(*args, **kwargs)
+                        self._event(name)
+                        return result
+                    if name in {"set_frequency_range_hz", "configure_input", "set_detector", "set_trace_mode", "configure_sweep"}:
+                        # 新的组合配置会影响中心频率、频宽、RBW 等自动耦合参数。
+                        self.cache.clear()
+                        result = member(*args, **kwargs)
+                        self._event(name)
                         return result
                     if name == "configure_multitone_arb":
                         if self.cache.get(name) == signature:
@@ -167,6 +212,9 @@ class _TrackedInstrument:
                             self.raw.reset_marker_mode(marker)
                             self.cache[("marker", marker)] = "normal"
                     result = member(*args, **kwargs)
+                    if name == "reset":
+                        self.invalidate("仪器复位")
+                        self.manager.test_session.suspend(self.raw)
                     if name in {"delta_marker_at_offset", "noise_marker_at", "reset_marker_mode"}:
                         marker = kwargs.get("marker", args[1] if len(args) > 1 else args[0] if name == "reset_marker_mode" and args else 1)
                         self.cache[("marker", marker)] = "normal" if name == "reset_marker_mode" else name

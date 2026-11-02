@@ -2,11 +2,27 @@
 
 from copy import deepcopy
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from autotesting.application.ports import ConfigRepository
 from autotesting.domain.models import ConfigurationError, ProjectConfig, TestItem
+
+
+@dataclass(frozen=True)
+class ProjectImportPlan:
+    destination: Path
+    existing: Tuple[ProjectConfig, ...]
+    incoming: Tuple[ProjectConfig, ...]
+    conflicts: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ProjectImportResult:
+    added: int
+    replaced: int
+    skipped: int
 
 
 class ConfigService:
@@ -81,6 +97,62 @@ class ConfigService:
         self._active_config_index = config_index
         return self.config
 
+    def prepare_import(
+        self, source: Path, destination: Path,
+        *, validator: Optional[Callable[[ProjectConfig], None]] = None,
+    ) -> ProjectImportPlan:
+        """读取并校验完整批次，供界面展示冲突；不修改文件或当前配置。"""
+        incoming = ConfigService(self._repository)
+        incoming.load(source, validator=validator)
+        existing = ConfigService(self._repository)
+        if Path(destination).exists():
+            existing.load(destination, validator=validator)
+        local = {config.project.name: config for config in existing.configs}
+        conflicts = tuple(config.project.name for config in incoming.configs
+                          if config.project.name in local
+                          and config.to_mapping() != local[config.project.name].to_mapping())
+        return ProjectImportPlan(Path(destination), existing.configs, incoming.configs, conflicts)
+
+    def apply_import(
+        self, plan: ProjectImportPlan, *, conflict_policy: str = "error",
+        before_commit: Optional[Callable[[ProjectConfig], None]] = None,
+    ) -> ProjectImportResult:
+        """按项目名合并到固定文件；原子写入成功后才提交内存状态。"""
+        if conflict_policy not in {"error", "keep", "replace"}:
+            raise ConfigurationError("无效的同名项目处理方式")
+        if plan.conflicts and conflict_policy == "error":
+            raise ConfigurationError(f"存在同名但内容不同的项目：{'、'.join(plan.conflicts)}，请选择保留本地或替换")
+        merged = list(deepcopy(plan.existing))
+        positions = {config.project.name: index for index, config in enumerate(merged)}
+        added = replaced = skipped = 0
+        for config in plan.incoming:
+            name = config.project.name
+            if name not in positions:
+                positions[name] = len(merged)
+                merged.append(deepcopy(config))
+                added += 1
+            elif name in plan.conflicts and conflict_policy == "replace":
+                merged[positions[name]] = deepcopy(config)
+                replaced += 1
+            else:
+                skipped += 1
+        active_name = self.config.project.name if self._configs else plan.incoming[0].project.name
+        active_index = positions.get(active_name, 0)
+        if before_commit is not None:
+            before_commit(merged[active_index])
+        if added or replaced:
+            repository_save_all = getattr(self._repository, "save_all", None)
+            if callable(repository_save_all):
+                repository_save_all(plan.destination, merged)
+            elif len(merged) == 1:
+                self._repository.save(plan.destination, merged[0])
+            else:
+                raise ConfigurationError("当前配置仓储不支持合并多个项目")
+        self._configs = merged
+        self._active_config_index = active_index
+        self._path = plan.destination
+        return ProjectImportResult(added, replaced, skipped)
+
     def select_project(self, project_name: str) -> ProjectConfig:
         normalized = str(project_name).strip()
         for index, config in enumerate(self._configs):
@@ -119,6 +191,24 @@ class ConfigService:
             self._repository.save(destination, self.config)
         self._path = destination
         return destination
+
+    def export(self, path: Path, *, all_projects: bool = False) -> int:
+        """导出独立副本，保留当前来源路径、活动项目和所有方法快照。"""
+        if not self._configs:
+            raise ConfigurationError("尚未加载项目配置")
+        destination = Path(path)
+        if self._path is not None and (destination.resolve() == self._path.resolve() or (
+                destination.exists() and self._path.exists() and destination.samefile(self._path))):
+            raise ConfigurationError("导出文件不能覆盖当前项目源文件，请选择其他文件；修改源文件请使用编辑项目配置")
+        configs = self.configs if all_projects else (self.config,)
+        repository_save_all = getattr(self._repository, "save_all", None)
+        if callable(repository_save_all):
+            repository_save_all(destination, configs)
+        elif len(configs) == 1:
+            self._repository.save(destination, configs[0])
+        else:
+            raise ConfigurationError("当前配置仓储不支持导出多个项目")
+        return len(configs)
 
     def list_test_items(self) -> List[TestItem]:
         return [TestItem(item.item_id, deepcopy(item.parameters)) for item in self.config.test_items]

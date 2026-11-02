@@ -174,6 +174,7 @@ class InstrumentConnectionService:
         return self.state(instrument_id)
 
     def disconnect(self, instrument_id: str) -> InstrumentConnectionState:
+        """尝试关闭并释放本地会话；关闭失败也允许重新填写地址和连接。"""
         definition = self._get_definition(instrument_id)
         session = self._sessions.get(instrument_id)
         if session is None:
@@ -183,8 +184,8 @@ class InstrumentConnectionService:
             session.close()
         except Exception as exc:
             raise InstrumentConnectionError(f"断开{definition.display_name}失败: {exc}") from exc
-        else:
-            del self._sessions[instrument_id]
+        finally:
+            self._sessions.pop(instrument_id, None)
         return self.state(instrument_id)
 
     def shutdown(self) -> List[str]:

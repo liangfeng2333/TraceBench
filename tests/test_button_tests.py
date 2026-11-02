@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QTabWidget
 
 from autotesting.application.config_service import ConfigService
 from autotesting.application.rf_test_steps import TestExecutionCancelled, create_default_test_step_registry
@@ -24,8 +24,11 @@ from autotesting.infrastructure.yaml_config_repository import YamlConfigReposito
 from autotesting.infrastructure.yaml_method_repository import TestMethodLibrary
 from autotesting.presentation.windows.config_editor_window import ConfigEditorDialog
 from autotesting.presentation.windows.main_window import MainWindow
+from autotesting.presentation.windows.workflow_log_window import WorkflowLogDialog
 from autotesting.presentation.windows.test_selection_window import TestSelectionWindow
+from drivers.keysight_n9020a import KeysightN9020A
 from tests.qt_helpers import wait_until
+from tests.test_spectrum_steps import resource as spectrum_resource
 from tests.test_workflow_test_step import action, flow
 
 
@@ -250,6 +253,64 @@ class ButtonWindowTest(ButtonTestCase):
         self.assertTrue(monitor.isVisible())
         self.assertEqual((), window.test_data_repository.load_attempts(window._project_storage_key))
 
+    def curve_button(self, tail=None):
+        self.instruments.spectrum_analyzer.return_value = KeysightN9020A(spectrum_resource())
+        self.config.test_items = [TestItem("B2", {"name": "保存曲线", "steps": "testWorkflowSteps",
+            "Workflow": flow([action("analyzer_read_trace", seconds="0", save_csv=True,
+                                     directory=str(self.root), prefix="button_curve"),
+                              *(tail or [action("output", expression="len(tracePowers)")])], cleanup=[])})]
+        return self.window()
+
+    def test_curve_button_displays_chart_and_csv_and_can_reopen_without_saving_history(self):
+        window = self.curve_button()
+        self.assertFalse(window._button_result_action.isEnabled())
+        window.ui.pushButton_5.click()
+        wait_until(lambda: not window._execution_active)
+        dialog = next(widget for widget in window.child_windows.values() if isinstance(widget, WorkflowLogDialog))
+        self.assertTrue(dialog.isVisible())
+        self.assertFalse(dialog.isModal())
+        tabs = dialog.findChild(QTabWidget)
+        self.assertEqual("曲线与文件", tabs.tabText(tabs.currentIndex()))
+        viewer = tabs.currentWidget()
+        self.assertEqual(11, viewer.chart.series()[0].count())
+        self.assertEqual(1, viewer.files.count())
+        self.assertTrue(Path(viewer.files.item(0).text()).is_file())
+        self.assertTrue(window.ui.pushButton_5.isEnabled())
+        self.assertEqual(0, window.ui.tableWidget.rowCount())
+        self.assertEqual({}, self.runner.results)
+        self.assertEqual((), window.test_data_repository.load_attempts(window._project_storage_key))
+        dialog.close()
+        window._button_result_action.trigger()
+        reopened = [widget for widget in window.child_windows.values()
+                    if isinstance(widget, WorkflowLogDialog) and widget.isVisible()]
+        self.assertEqual(1, len(reopened))
+        tabs = reopened[0].findChild(QTabWidget)
+        self.assertEqual(11, tabs.currentWidget().chart.series()[0].count())
+
+    def test_curve_collected_before_error_is_still_displayed(self):
+        window = self.curve_button([action("set", target="divisor", expression="0"),
+                                    action("output", expression="1 / divisor")])
+        window.ui.pushButton_5.click()
+        wait_until(lambda: not window._execution_active)
+        self.assertEqual("error", window._last_button_result["status"])
+        dialog = next(widget for widget in window.child_windows.values() if isinstance(widget, WorkflowLogDialog))
+        self.assertTrue(dialog.isVisible())
+        self.assertEqual(11, dialog.findChild(QTabWidget).currentWidget().chart.series()[0].count())
+
+    def test_plain_button_result_stays_manual_and_menu_shows_latest_execution(self):
+        window = self.window()
+        window.ui.pushButton_4.click()
+        wait_until(lambda: not window._execution_active)
+        self.assertEqual([], [widget for widget in window.child_windows.values() if isinstance(widget, WorkflowLogDialog)])
+        window.ui.pushButton_8.click()
+        wait_until(lambda: not window._execution_active)
+        self.assertEqual("B5", window._last_button_result["item_id"])
+        window._button_result_action.trigger()
+        dialog = next(widget for widget in window.child_windows.values() if isinstance(widget, WorkflowLogDialog))
+        self.assertTrue(dialog.isVisible())
+        self.assertIn("功能 B5", dialog.windowTitle())
+        self.assertEqual(3, dialog.findChild(QTabWidget).count())
+
     def test_available_list_styles_buttons_at_end_and_does_not_select_them(self):
         selection = TestSelectionService()
         selection.load_project(self.config, select_all=False)
@@ -266,15 +327,17 @@ class ButtonWindowTest(ButtonTestCase):
         self.assertEqual(["N1", "N2"], selection.selected_item_ids)
         self.assertEqual(2, view.ui.listWidget.count())
 
-    def test_invalid_button_preflight_changes_only_indicator_and_can_recover(self):
+    def test_missing_button_dependency_does_not_show_popup_and_can_recover(self):
         self.config.test_items = [button_item("N1"), TestItem("B1", {"name": "依赖检查", "steps": "testWorkflowSteps",
             "Workflow": flow([action("dependency_value", reference="N1", target="value"),
                               action("output", expression="value")])})]
         window = self.window()
         with patch.object(QMessageBox, "warning") as warning:
             window.ui.pushButton_4.click()
-        warning.assert_called_once()
+            wait_until(lambda: not window._execution_active)
+        warning.assert_not_called()
         self.assertFalse(window._execution_active)
+        self.assertTrue(window._last_button_result["metadata"]["missing_dependencies"])
         self.assertIn("#CC0000", window.ui.label_3.styleSheet())
         self.assertEqual(0, window.ui.tableWidget.rowCount())
         self.runner.execute_item("N1")

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import math
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
@@ -10,8 +11,9 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from uuid import uuid4
 
 from PySide6.QtCore import Qt, Slot
-from PySide6.QtGui import QAction, QActionGroup, QColor, QDoubleValidator
+from PySide6.QtGui import QAction, QActionGroup, QColor, QDoubleValidator, QKeySequence
 from PySide6.QtWidgets import (
+    QApplication,
     QFileDialog,
     QMainWindow,
     QLineEdit,
@@ -29,18 +31,27 @@ from autotesting.application.test_selection_service import TestSelectionService
 from autotesting.domain.models import BUTTON_TEST_IDS, ConfigurationError, ProjectConfig, TestItem
 from autotesting.domain.test_data import StoredTestCell, StoredTestRow, TestAttemptTrace
 from autotesting.infrastructure.app_settings_repository import AppSettingsRepository
+from autotesting.infrastructure.csv_table_export import export_table_csv
+from autotesting.infrastructure.yaml_method_repository import TestMethodLibrary
 from autotesting.presentation.background_task import BackgroundTask
 from autotesting.presentation.serial_port_controller import SerialPortController
+from autotesting.presentation.shortcut_bindings import MainWindowShortcuts, validate_bindings
+from autotesting.presentation.result_curve_data import RESULT_UNIT_ROLE, RESULT_VALUE_ROLE, capture_result_curves
 from autotesting.domain.test_results import TestResult, TestStatus
 from autotesting.presentation.generated.main_window_ui import Ui_MainWindow as MainWindowUi
 from autotesting.presentation.windows.instrument_connection_window import InstrumentConnectionWindow
 from autotesting.presentation.windows.config_editor_window import ConfigEditorDialog
+from autotesting.presentation.windows.method_library_window import MethodLibraryDialog
 from autotesting.presentation.windows.operation_progress import run_with_progress
 from autotesting.presentation.windows.workflow_log_window import WorkflowLogDialog
 from autotesting.presentation.windows.workflow_monitor_window import WorkflowMonitorDialog
+from autotesting.presentation.windows.serial_terminal_window import SerialTerminalWindow
+from autotesting.presentation.windows.shortcut_window import ShortcutWindow
+from autotesting.presentation.windows.attached_tool_window import AttachedToolWindow
 from autotesting.application.workflow_modules import workflow_columns
 from autotesting.presentation.windows.test_selection_window import TestSelectionWindow
 from autotesting.presentation.windows.wrapped_header import WrappedHeader
+from autotesting.runtime_paths import data_directory
 from drivers.instrument_factory import SupportedInstrumentDriverFactory
 from drivers.pyvisa_connector import PyVisaInstrumentConnector
 
@@ -74,6 +85,7 @@ class MainWindow(QMainWindow):
         test_execution_service: Optional[TestExecutionService] = None,
         test_data_repository: Optional[TestDataRepository] = None,
         settings_repository: Optional[AppSettingsRepository] = None,
+        *, project_config_path: Optional[Path] = None,
     ) -> None:
         super().__init__()
         self.config_service = config_service
@@ -91,6 +103,8 @@ class MainWindow(QMainWindow):
         )
         self.test_data_repository = test_data_repository
         self.settings_repository = settings_repository
+        self.project_config_path = Path(project_config_path) if project_config_path is not None else data_directory() / "projects.yaml"
+        self._project_exchange_directory = Path.home()
         self._settings = settings_repository.load() if settings_repository else {}
         self._restoring_settings = True
         self.child_windows: Dict[str, QWidget] = {}
@@ -103,6 +117,7 @@ class MainWindow(QMainWindow):
         self._active_pn = ""
         self._execution_item_ids: Tuple[str, ...] = ()
         self._next_test_index = 0
+        self._last_test_item_id: Optional[str] = None
         self._run_had_failures = False
         self._project_storage_key = ""
         self._execution_active = False
@@ -124,6 +139,12 @@ class MainWindow(QMainWindow):
         self._workflow_monitor_action.setEnabled(False)
         self._workflow_monitor_action.triggered.connect(self.open_workflow_monitor)
         self.ui.menu.addAction(self._workflow_monitor_action)
+        self._last_button_result = None
+        self._button_result_action = self.ui.actionButtonResult
+        self._button_result_action.triggered.connect(self.open_button_test_result)
+        self._result_curve_data = None
+        self.ui.getCurve.clicked.connect(self.generate_result_curve)
+        self.ui.actionResultCurveWindow.triggered.connect(self.open_result_curve)
         self.serial_controller = SerialPortController(
             self.ui.comboBox_2, self.ui.comboBox_3, self.ui.pushButton_12,
             self._settings, self,
@@ -131,6 +152,12 @@ class MainWindow(QMainWindow):
         self.serial_controller.settings_changed.connect(self._save_settings)
         self.serial_controller.message.connect(self.statusBar().showMessage)
         self.serial_controller.error.connect(self._show_serial_error)
+        self._window_menu = self.ui.menuWindow
+        self._serial_window_action = self.ui.actionSerialWindow
+        self._serial_window_action.toggled.connect(self._toggle_serial_window)
+        self.ui.actionShortcutWindow.toggled.connect(self._toggle_shortcut_window)
+        self.ui.tableWidget.addAction(self.ui.actionTestSelectedCell)
+        self.ui.actionTestSelectedCell.triggered.connect(self.run_selected_cell_test)
         if isinstance(self.test_execution_service, TestExecutionService):
             self.test_execution_service.set_serial_command_sender(self.serial_controller)
         self.ui.DelayhorizontalSlider.setRange(0, 500)
@@ -155,6 +182,10 @@ class MainWindow(QMainWindow):
         self._fit_pn_header_width()
         self.ui.menu_2.setTitle("选择配置")
         self.ui.actiondaoru.triggered.connect(self.import_yaml_config)
+        self.ui.actionExportConfig.triggered.connect(self.export_project_config)
+        self.ui.actionExportAllConfigs.triggered.connect(lambda: self.export_project_config(all_projects=True))
+        self.ui.actionManageMethods.triggered.connect(self.open_method_library)
+        self.ui.actionExportResults.triggered.connect(self.export_current_table)
         self.ui.actionNewConfig.triggered.connect(self.open_new_config_editor)
         self.ui.actionEditConfig.triggered.connect(self.open_config_editor)
         self.ui.actionExportHistory.triggered.connect(self.export_test_history)
@@ -163,6 +194,8 @@ class MainWindow(QMainWindow):
         self.ui.pushButton_2.clicked.connect(self.run_single_test)
         self.ui.pushButton_3.clicked.connect(self.run_next_parameter)
         self.ui.pushButton_11.clicked.connect(self.cancel_testing)
+        self.ui.pushButton_13.clicked.connect(self.export_current_table)
+        self.ui.pushButton_13.setToolTip("导出当前项目的完整结果表（包含隐藏列）为 CSV")
         self._button_test_item = None
         self._button_test_items = {}
         self._button_test_buttons = dict(zip(BUTTON_TEST_IDS, (
@@ -180,6 +213,50 @@ class MainWindow(QMainWindow):
             widget.toggled.connect(self._save_settings)
         self._restore_settings()
         self._restoring_settings = False
+        self.shortcuts = MainWindowShortcuts(self, self._settings.get("shortcuts"), self._activate_shortcut)
+        self._update_cell_shortcut_label()
+
+    def _activate_shortcut(self, key: str) -> None:
+        if (self._close_requested or QApplication.activeModalWidget() is not None
+                or QApplication.activeWindow() is not self):
+            return
+        targets = {
+            "focus_pn": self.ui.lineEdit,
+            "focus_test_item": self.ui.comboBox,
+            "single_test": self.ui.pushButton_2,
+            "start_test": self.ui.pushButton,
+            "next_parameter": self.ui.pushButton_3,
+            "stop_test": self.ui.pushButton_11,
+            **{f"button_{index}": button for index, button in enumerate(self._button_test_buttons.values(), 1)},
+        }
+        if key == "test_selected_cell":
+            if not self._execution_active and self.ui.actionTestSelectedCell.isEnabled():
+                self.ui.actionTestSelectedCell.trigger()
+            return
+        target = targets.get(key)
+        if target is None or not target.isEnabled() or not target.isVisibleTo(self):
+            return
+        if key in ("focus_pn", "focus_test_item"):
+            target.setFocus(Qt.FocusReason.ShortcutFocusReason)
+            if key == "focus_pn":
+                target.selectAll()
+            else:
+                target.showPopup()
+        else:
+            target.click()
+
+    def _apply_shortcut_bindings(self, bindings) -> None:
+        normalized = validate_bindings(bindings)
+        settings = {**self._settings, "shortcuts": normalized}
+        if self.settings_repository is not None:
+            self.settings_repository.save(settings)
+        self._settings = settings
+        self.shortcuts.set_bindings(normalized)
+        self._update_cell_shortcut_label()
+
+    def _update_cell_shortcut_label(self) -> None:
+        key = QKeySequence(self.shortcuts.bindings["test_selected_cell"]).toString()
+        self.ui.actionTestSelectedCell.setText("测试选中单元格" + (f"\t{key}" if key else ""))
 
     def _restore_settings(self) -> None:
         try:
@@ -199,16 +276,25 @@ class MainWindow(QMainWindow):
         self.ui.rearAttenuationEdit.setText(str(self._settings.get("rear_attenuation", "0")))
         self.ui.checkBox.setChecked(bool(self._settings.get("increment_pn", self.ui.checkBox.isChecked())))
         self.ui.checkBox_2.setChecked(bool(self._settings.get("full_speed", self.ui.checkBox_2.isChecked())))
-        path = self._settings.get("config_path")
-        if not isinstance(path, str) or not path:
+        legacy_path = self._settings.get("config_path")
+        if self.settings_repository is not None and self.project_config_path.exists():
+            path = self.project_config_path
+        elif isinstance(legacy_path, str) and legacy_path:
+            path = Path(legacy_path)
+        else:
             return
         try:
             with self.config_service.transaction():
-                config = self.config_service.load(Path(path), validator=self._validate_project_config)
+                if path.resolve() != self.project_config_path.resolve():
+                    # 首次升级时把旧版最后使用的项目文件迁入固定目录，保留原文件。
+                    self.import_project_file(path)
+                    config = self.config_service.config
+                else:
+                    config = self.config_service.load(path, validator=self._validate_project_config)
                 project_name = self._settings.get("project_name")
                 if isinstance(project_name, str) and project_name in self.config_service.project_names:
                     config = self.config_service.select_project(project_name)
-                self.load_project_config(config, Path(path))
+                self.load_project_config(config, self.project_config_path)
             selected = self._settings.get("selected_item_ids")
             if isinstance(selected, list):
                 valid = {item.item_id for item in self.selection_service.all_items()}
@@ -242,6 +328,30 @@ class MainWindow(QMainWindow):
     def _show_serial_error(self, message: str) -> None:
         self.statusBar().showMessage(message)
         QMessageBox.warning(self, "串口错误", message)
+
+    def _toggle_serial_window(self, visible: bool) -> None:
+        if visible and self._close_requested:
+            self._serial_window_action.setChecked(False)
+            return
+        window = self.child_windows.get("serial_terminal")
+        if window is None and visible:
+            window = SerialTerminalWindow(self.serial_controller, self)
+            window.closed.connect(lambda: self._serial_window_action.setChecked(False))
+            self._register_child_window("serial_terminal", window)
+        if window is not None:
+            window.set_panel_visible(visible)
+
+    def _toggle_shortcut_window(self, visible: bool) -> None:
+        if visible and self._close_requested:
+            self.ui.actionShortcutWindow.setChecked(False)
+            return
+        window = self.child_windows.get("shortcuts")
+        if window is None and visible:
+            window = ShortcutWindow(self.shortcuts, self._apply_shortcut_bindings, self)
+            window.closed.connect(lambda: self.ui.actionShortcutWindow.setChecked(False))
+            self._register_child_window("shortcuts", window)
+        if window is not None:
+            window.set_panel_visible(visible)
 
     def _delay_slider_changed(self, ticks: int) -> None:
         self.ui.DelaylineEdit_3.setText(f"{ticks / 100:.2f}")
@@ -295,38 +405,108 @@ class MainWindow(QMainWindow):
         self.ui.label_3.setStyleSheet(f"color: {color};")
 
     def import_yaml_config(self) -> None:
-        """菜单栏“导入”的交互入口。"""
+        """将外部项目合并到固定配置文件，不改动导入源文件。"""
         if self._execution_active or self._close_requested:
             return
-        initial_directory = str(Path.cwd() / "configs" / "products")
         file_path, _ = QFileDialog.getOpenFileName(
             self,
-            "选择 YAML 项目测试文件",
-            initial_directory,
+            "导入项目配置（合并到本机项目库）",
+            str(self._project_exchange_directory),
             "YAML 文件 (*.yaml *.yml);;所有文件 (*)",
         )
         if not file_path:
             return
 
         try:
-            self.import_project_file(Path(file_path))
-            project_names = "、".join(self.config_service.project_names)
+            result = self.import_project_file(Path(file_path), resolve_conflicts=True)
+            if result is None:
+                return
             QMessageBox.information(
                 self,
                 "导入成功",
-                f"已导入 {len(self.config_service.configs)} 个配置：{project_names}\n{file_path}",
+                f"新增 {result.added} 个项目，替换 {result.replaced} 个项目，跳过 {result.skipped} 个项目。\n"
+                f"项目库共 {len(self.config_service.configs)} 个项目，保存位置：\n{self.project_config_path}",
             )
         except Exception as exc:  # Qt 错误展示边界
             self.set_status_indicator_color("#FF0000")
             QMessageBox.critical(self, "导入失败", f"读取项目测试文件失败：\n{exc}")
 
-    def import_project_file(self, path: Path) -> None:
-        """校验所有文档；恢复数据失败时也回滚配置服务，保持原视图和结果。"""
+    def export_project_config(self, *, all_projects: bool = False) -> None:
+        if self._execution_active or self._close_requested or not self.config_service.configs:
+            return
+        title = "导出全部项目配置" if all_projects else "导出当前项目配置"
+        destination, _ = QFileDialog.getSaveFileName(
+            self, title, str(self._project_exchange_directory / ("projects_export.yaml" if all_projects else "project.yaml")),
+            "项目配置 YAML (*.yaml *.yml)")
+        if not destination:
+            return
+        path = Path(destination)
+        if not path.suffix:
+            path = path.with_suffix(".yaml")
+        try:
+            configs = self.config_service.configs if all_projects else (self.config_service.config,)
+            for config in configs:
+                self._validate_project_config(config)
+            count = run_with_progress(self, "正在导出项目配置，请稍候…",
+                                      lambda: self.config_service.export(path, all_projects=all_projects))
+            self._project_exchange_directory = path.parent
+            self.statusBar().showMessage(f"已导出 {count} 个项目配置（含完整流程快照）：{path}；当前源文件保持不变")
+        except Exception as exc:  # Qt 错误展示边界
+            QMessageBox.critical(self, "项目配置未导出", str(exc))
+
+    def open_method_library(self) -> None:
+        if self._execution_active or self._close_requested:
+            return
+        try:
+            dialog = MethodLibraryDialog(TestMethodLibrary(), self)
+            dialog.exec()
+        except (ConfigurationError, OSError) as exc:
+            QMessageBox.warning(self, "无法打开方法库", str(exc))
+
+    def import_project_file(self, path: Path, *, resolve_conflicts: bool = False):
+        """整批预检后合并到固定文件；校验、读结果或写入失败均保留原状态。"""
         if self._execution_active or self._close_requested:
             raise ConfigurationError("测试运行或退出期间不能导入配置")
-        with self.config_service.transaction():
-            config = self.config_service.load(path, validator=self._validate_project_config)
-            self.load_project_config(config, path)
+        plan = self.config_service.prepare_import(path, self.project_config_path, validator=self._validate_project_config)
+        policy = "error"
+        if plan.conflicts and resolve_conflicts:
+            policy = self._resolve_project_conflicts(plan.conflicts)
+            if policy is None:
+                return None
+        prepared_rows = []
+
+        def prepare_results(config):
+            if getattr(self, "loaded_config", None) == config.to_mapping():
+                return
+            rows = self.test_data_repository.load_rows(self._make_project_storage_key(config)) if self.test_data_repository else ()
+            prepared_rows.extend(rows)
+
+        result = self.config_service.apply_import(plan, conflict_policy=policy, before_commit=prepare_results)
+        self._project_exchange_directory = Path(path).parent
+        if getattr(self, "loaded_config", None) == self.config_service.config.to_mapping():
+            self._build_config_menu()
+            self.statusBar().showMessage(f"当前配置：{self.config_service.config.project.name}；项目库：{self.project_config_path}")
+            self._save_settings()
+        else:
+            self.load_project_config(self.config_service.config, self.project_config_path, stored_rows=tuple(prepared_rows))
+        return result
+
+    def _resolve_project_conflicts(self, names):
+        box = QMessageBox(self)
+        box.setWindowTitle("导入项目配置：存在同名项目")
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setText("以下项目与本机内容不同：\n" + "、".join(names))
+        box.setInformativeText("选择如何处理这些同名项目；其他新项目将正常追加。")
+        keep = box.addButton("保留本地项目", QMessageBox.ButtonRole.NoRole)
+        replace_button = box.addButton("替换为导入项目", QMessageBox.ButtonRole.YesRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(keep)
+        box.exec()
+        if box.clickedButton() is keep:
+            return "keep"
+        if box.clickedButton() is replace_button:
+            return "replace"
+        return None
 
     def _can_open_config_editor(self) -> bool:
         if self._execution_active or self._close_requested or not self.config_service.configs:
@@ -409,6 +589,29 @@ class MainWindow(QMainWindow):
             run_with_progress(self, "正在保存项目配置，请稍候…", self.config_service.save)
             self.load_project_config(config, path)
 
+    def export_current_table(self) -> None:
+        """导出当前表格的完整快照，不读取或修改测试历史。"""
+        if self._execution_active or self._close_requested or not self.selection_service.has_project:
+            return
+        snapshot = self.get_full_project_table_snapshot()
+        if not snapshot or not snapshot[0]["row_names"]:
+            QMessageBox.information(self, "导出测试结果", "当前没有测试数据可导出。")
+            return
+        destination, _ = QFileDialog.getSaveFileName(
+            self, "导出当前项目的测试结果", str(Path.cwd() / "test-results.csv"), "CSV 文件 (*.csv)",
+        )
+        if not destination:
+            return
+        path = Path(destination)
+        if not path.suffix:
+            path = path.with_suffix(".csv")
+        try:
+            count = run_with_progress(self, "正在导出测试结果，请稍候…",
+                                      lambda: export_table_csv(path, snapshot))
+            self.statusBar().showMessage(f"已导出 {count} 行测试结果、{len(snapshot)} 个测试列：{path}")
+        except Exception as exc:
+            QMessageBox.critical(self, "导出失败", str(exc))
+
     def export_test_history(self) -> None:
         if self._execution_active or self._close_requested or self.test_data_repository is None:
             return
@@ -436,13 +639,14 @@ class MainWindow(QMainWindow):
         for item in config.test_items:
             self._table_columns_for_item(item)
 
-    def load_project_config(self, config: ProjectConfig, source_path: Optional[Path] = None) -> None:
+    def load_project_config(self, config: ProjectConfig, source_path: Optional[Path] = None, *, stored_rows=None) -> None:
         """先完成校验和数据库读取，再替换界面及执行状态。"""
         if self._execution_active or self._close_requested:
             raise ConfigurationError("测试运行或退出期间不能切换配置")
         self._validate_project_config(config)
         storage_key = self._make_project_storage_key(config)
-        stored_rows = self.test_data_repository.load_rows(storage_key) if self.test_data_repository else ()
+        if stored_rows is None:
+            stored_rows = self.test_data_repository.load_rows(storage_key) if self.test_data_repository else ()
 
         self.loaded_config = config.to_mapping()
         self.selection_service.load_project(config)
@@ -451,6 +655,7 @@ class MainWindow(QMainWindow):
         self._active_pn = ""
         self._execution_item_ids = ()
         self._next_test_index = 0
+        self._last_test_item_id = None
         self._run_had_failures = False
         self._project_storage_key = storage_key
         self._initialize_full_project_table()
@@ -458,7 +663,13 @@ class MainWindow(QMainWindow):
         self._build_config_menu()
         self.ui.actionNewConfig.setEnabled(True)
         self.ui.actionEditConfig.setEnabled(True)
+        self.ui.actionExportConfig.setEnabled(True)
+        self.ui.actionExportAllConfigs.setEnabled(True)
+        self.ui.actionExportResults.setEnabled(bool(self._table_columns))
         self.ui.actionExportHistory.setEnabled(self.test_data_repository is not None)
+        self.ui.pushButton_13.setEnabled(bool(self._table_columns))
+        self.ui.getCurve.setEnabled(bool(self._table_columns))
+        self.ui.actionTestSelectedCell.setEnabled(True)
         self.refresh_selection_views()
         self.setWindowTitle(f"AutoTesting - {config.project.name}")
         if source_path is not None:
@@ -505,25 +716,30 @@ class MainWindow(QMainWindow):
             item = self._button_test_items.get(item_id)
             button.setVisible(item is not None)
             button.setText(item.name if item else item_id)
-            button.setToolTip(f"{item_id}：独立执行，不写入表格或保存结果" if item else "")
+            button.setToolTip(f"{item_id}：独立执行；采集曲线后自动显示，可从“窗口 → 最近按钮结果...”重新查看" if item else "")
             button.setEnabled(item is not None and not self._execution_active and not self._close_requested)
 
     def run_button_test(self, item_id: str) -> None:
         """独立执行按钮测试，不读取 PN 或改变常规测试进度及表格。"""
         if self._execution_active or self._close_requested or item_id not in self._button_test_items:
             return
+        if self.serial_controller.is_sending:
+            self.statusBar().showMessage("串口正在发送，请等待发送完成后再开始测试")
+            return
         connect_window = self.child_windows.get("connect_window")
         if isinstance(connect_window, InstrumentConnectionWindow) and connect_window.is_busy:
             self._show_test_warning("无法开始测试", "请等待仪器连接操作完成")
             return
         item = self._button_test_items[item_id]
-        issues = self.test_execution_service.validate_execution_plan([item_id])
+        issues = self.test_execution_service.validate_execution_plan([item_id], allow_missing_dependencies=True)
         if issues:
             self._show_test_warning("按钮测试配置不正确", "；".join(issues.values()))
             return
         if not self._apply_execution_settings():
             return
         self.test_execution_service.reset_cancellation()
+        if isinstance(self.test_execution_service, TestExecutionService):
+            self.test_execution_service.begin_test_session()
         self._button_test_item = item
         self._execution_active = True
         self._cancel_requested = False
@@ -533,8 +749,9 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"正在执行按钮测试：{item.name}")
         if item.step == "testWorkflowSteps" and isinstance(self.test_execution_service, TestExecutionService):
             run_id = self._prepare_workflow_monitor(item, "")
+            capture_pn = self.ui.lineEdit.text().strip()
             worker = BackgroundTask(lambda: self.test_execution_service.execute_item(item_id,
-                on_workflow_event=lambda event: worker.report_progress({**event, "run_id": run_id})), self)
+                on_workflow_event=lambda event: worker.report_progress({**event, "run_id": run_id}), pn=capture_pn), self)
             worker.progress.connect(self._on_workflow_progress)
         else:
             worker = BackgroundTask(lambda: self.test_execution_service.execute_item(item_id), self)
@@ -556,10 +773,12 @@ class MainWindow(QMainWindow):
         if task.error is not None:
             result = replace(TestResult.error_result(item.item_id, item.name, item.step, str(task.error)),
                              metadata=getattr(task.error, "workflow_metadata", {}))
+        payload = json.loads(json.dumps(asdict(result), ensure_ascii=False, default=str))
+        if cancelled:
+            payload.update(status="cancelled", message="按钮测试已停止")
+        self._last_button_result = payload
+        self._button_result_action.setEnabled(True)
         if item.step == "testWorkflowSteps":
-            payload = json.loads(json.dumps(asdict(result), ensure_ascii=False, default=str))
-            if cancelled:
-                payload.update(status="cancelled", message="按钮测试已停止")
             self._finish_workflow_monitor(payload)
         if cancelled:
             message, color = f"按钮测试已停止：{item.name}", "#FFFF00"
@@ -568,6 +787,18 @@ class MainWindow(QMainWindow):
             message = f"按钮测试{'通过' if passed else '失败'}：{item.name}；{result.message}"
             color = "#00AA00" if passed else "#CC0000"
         self._finish_sequence(message, color)
+        if payload.get("metadata", {}).get("spectrum_traces"):
+            self.open_button_test_result()
+
+    def open_button_test_result(self) -> None:
+        if self._last_button_result is None or self._close_requested:
+            return
+        dialog = WorkflowLogDialog(self._last_button_result, self, focus_results=True)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self._register_child_window("button_result_" + uuid4().hex, dialog)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def _apply_test_item_visual_order(self) -> None:
         """只移动界面表头视觉位置，逻辑列和保存顺序始终保持 YAML 原序。"""
@@ -587,7 +818,7 @@ class MainWindow(QMainWindow):
                 header.moveSection(current_visual_index, visual_index)
 
     def get_full_project_table_snapshot(self) -> List[Dict[str, Any]]:
-        """按完整项目顺序返回所有列，包括当前隐藏列，供未来导出功能使用。"""
+        """按完整项目顺序返回所有列，包括当前隐藏列，供 CSV 导出使用。"""
         selected_ids = set(self.selection_service.selected_item_ids)
         row_names = [
             self.ui.tableWidget.verticalHeaderItem(row).text()
@@ -612,6 +843,35 @@ class MainWindow(QMainWindow):
                 }
             )
         return snapshot
+
+    def generate_result_curve(self) -> None:
+        if self._execution_active or self._close_requested:
+            return
+        try:
+            data = capture_result_curves(self.ui.tableWidget)
+        except ValueError as exc:
+            self.statusBar().showMessage(str(exc))
+            QMessageBox.information(self, "生成曲线", str(exc))
+            return
+        previous = self.child_windows.pop("result_curve", None)
+        if previous is not None:
+            previous.close()
+            previous.deleteLater()
+        self._result_curve_data = data
+        self.ui.actionResultCurveWindow.setEnabled(True)
+        self.open_result_curve()
+
+    def open_result_curve(self) -> None:
+        if self._result_curve_data is None or self._close_requested:
+            return
+        dialog = self.child_windows.get("result_curve")
+        if dialog is None:
+            from autotesting.presentation.windows.result_curve_window import ResultCurveDialog
+            dialog = ResultCurveDialog(self._result_curve_data, self)
+            self._register_child_window("result_curve", dialog)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def start_testing(self) -> None:
         """从首个选测项开始，按 YAML 顺序运行，失败时按运行模式决定是否暂停。"""
@@ -644,11 +904,43 @@ class MainWindow(QMainWindow):
         if prepared is None:
             return
         row, items = prepared
+        if self._last_test_item_id is not None:
+            self._next_test_index = next(
+                (index + 1 for index, item in enumerate(items) if item.item_id == self._last_test_item_id),
+                self._next_test_index,
+            )
         if self._next_test_index >= len(items):
             self.statusBar().showMessage("当前 PN 的选测项目已经全部完成")
             self.set_status_indicator_color("#CC0000" if self._run_had_failures else "#00AA00")
             return
         self._run_sequence(row, items, self._next_test_index, stop_after_one=False)
+
+    def run_selected_cell_test(self) -> None:
+        """以选中单元格的 PN 行重测所属测试项，沿用正常测量和持久化流程。"""
+        if self._execution_active or self._close_requested:
+            return
+        table = self.ui.tableWidget
+        index = table.currentIndex()
+        selected = table.selectedIndexes()
+        if (len(selected) != 1 or not index.isValid() or not table.selectionModel().isSelected(index)
+                or not 0 <= index.column() < len(self._table_columns)
+                or table.isColumnHidden(index.column())):
+            self._show_test_warning("测试选中单元格", "请先在结果表格中选中一个可见的测试单元格")
+            return
+        header = table.verticalHeaderItem(index.row())
+        if header is None or not header.text().strip():
+            self._show_test_warning("测试选中单元格", "所选行没有有效的 PN 管号")
+            return
+        item_id = self._table_columns[index.column()].item_id
+        items = self.selection_service.selected_items()
+        item_index = next((i for i, item in enumerate(items) if item.item_id == item_id), None)
+        if item_index is None:
+            self._show_test_warning("测试选中单元格", "该测试项未选测，请先在选择参数窗口启用")
+            return
+        prepared = self._prepare_execution(increment_pn=False, restart=False, pn_override=header.text())
+        if prepared is not None:
+            row, items = prepared
+            self._run_sequence(row, items, item_index, stop_after_one=True)
 
     def open_connect_window(self) -> None:
         if self._execution_active or self._close_requested:
@@ -694,6 +986,9 @@ class MainWindow(QMainWindow):
         self.ui.menu_2.setEnabled(False)
         self.ui.actionNewConfig.setEnabled(False)
         self.ui.actionEditConfig.setEnabled(False)
+        self.ui.actionExportConfig.setEnabled(False)
+        self.ui.actionExportAllConfigs.setEnabled(False)
+        self.ui.actionExportResults.setEnabled(False)
         self.ui.actionExportHistory.setEnabled(False)
         self.ui.comboBox.clear()
         self.ui.comboBox.setEnabled(False)
@@ -708,6 +1003,9 @@ class MainWindow(QMainWindow):
         # 复用 Designer 中闲置的按钮，不修改自动生成代码。
         self.ui.pushButton_11.setText("停止测试")
         self.ui.pushButton_11.setEnabled(False)
+        self.ui.pushButton_13.setEnabled(False)
+        self.ui.getCurve.setEnabled(False)
+        self.ui.actionTestSelectedCell.setEnabled(False)
         self.ui.label_6.setText("未导入项目")
 
     def _initialize_full_project_table(self) -> None:
@@ -774,8 +1072,12 @@ class MainWindow(QMainWindow):
         self,
         increment_pn: bool,
         restart: bool,
+        pn_override: Optional[str] = None,
     ) -> Optional[Tuple[int, List[TestItem]]]:
         if self._execution_active or self._close_requested:
+            return None
+        if self.serial_controller.is_sending:
+            self.statusBar().showMessage("串口正在发送，请等待发送完成后再开始测试")
             return None
         connect_window = self.child_windows.get("connect_window")
         if isinstance(connect_window, InstrumentConnectionWindow) and connect_window.is_busy:
@@ -789,18 +1091,23 @@ class MainWindow(QMainWindow):
             self._show_test_warning("无法开始测试", "当前没有选中的测试项目")
             return None
 
-        pn = self._read_pn(increment=increment_pn)
+        pn = pn_override.strip() if pn_override is not None else self._read_pn(increment=increment_pn)
         if pn is None:
             return None
         if not self._apply_execution_settings():
             return None
 
+        if pn_override is not None:
+            self.ui.lineEdit.setText(pn)
+
         item_ids = tuple(item.item_id for item in items)
-        context_changed = pn != self._active_pn or item_ids != self._execution_item_ids
-        if restart or context_changed:
+        if restart or pn != self._active_pn:
+            self._last_test_item_id = None
             self.test_execution_service.clear_results()
             self._next_test_index = 0
             self._run_had_failures = False
+        elif item_ids != self._execution_item_ids:
+            self._next_test_index = 0
         self._active_pn = pn
         self._execution_item_ids = item_ids
         try:
@@ -902,16 +1209,21 @@ class MainWindow(QMainWindow):
         stop_after_one: bool,
     ) -> None:
         plan = items[start_index:start_index + 1] if stop_after_one else items[start_index:]
-        issues = self.test_execution_service.validate_execution_plan(item.item_id for item in plan)
+        issues = self.test_execution_service.validate_execution_plan(
+            (item.item_id for item in plan), allow_missing_dependencies=True,
+        )
         if issues:
             self._show_test_warning("执行顺序或依赖不正确", "；".join(issues.values()))
             return
         self.test_execution_service.reset_cancellation()
+        if isinstance(self.test_execution_service, TestExecutionService):
+            self.test_execution_service.begin_test_session()
         self._execution_active = True
         self._cancel_requested = False
         self._sequence_items = list(items)
         self._sequence_row = row
         self._next_test_index = start_index
+        self._last_test_item_id = None
         self._stop_after_one = stop_after_one
         self._full_speed = self.ui.checkBox_2.isChecked()
         self._set_execution_controls_enabled(False)
@@ -926,18 +1238,24 @@ class MainWindow(QMainWindow):
             f"({self._next_test_index + 1}/{len(self._sequence_items)})"
         )
         self._active_workflow_run_id = None
-        if item.step == "testWorkflowSteps" and isinstance(self.test_execution_service, TestExecutionService):
+        workflow = item.step == "testWorkflowSteps" and isinstance(self.test_execution_service, TestExecutionService)
+        if workflow:
             run_id = self._prepare_workflow_monitor(item, self._active_pn)
 
-            def execute():
-                return self.test_execution_service.execute_item(item.item_id,
-                    on_workflow_event=lambda event: worker.report_progress({**event, "run_id": run_id}))
+        def execute():
+            if workflow:
+                result = self.test_execution_service.execute_item(item.item_id,
+                    on_workflow_event=lambda event: worker.report_progress({**event, "run_id": run_id}), pn=self._active_pn)
+            else:
+                result = self.test_execution_service.execute_item(item.item_id)
+            if isinstance(self.test_execution_service, TestExecutionService):
+                worker.power_results = self.test_execution_service.calculate_power_results(item.item_id, pn=self._active_pn)
+            return result
 
-            worker = BackgroundTask(execute, self)
+        worker = BackgroundTask(execute, self)
+        if workflow:
             worker.progress.connect(self._on_workflow_progress)
-            self._worker = worker
-        else:
-            self._worker = BackgroundTask(lambda: self.test_execution_service.execute_item(item.item_id), self)
+        self._worker = worker
         self._worker.finished.connect(self._on_item_finished)
         self._worker.start()
 
@@ -971,7 +1289,7 @@ class MainWindow(QMainWindow):
         result = task.result
         if task.error is not None:
             result = TestResult.error_result(item.item_id, item.name, item.step, str(task.error))
-            if item.step == "testWorkflowSteps" and isinstance(self.test_execution_service, TestExecutionService):
+            if isinstance(self.test_execution_service, TestExecutionService):
                 try:
                     result = self.test_execution_service.result(item.item_id)
                 except ConfigurationError:
@@ -994,7 +1312,27 @@ class MainWindow(QMainWindow):
             self._run_had_failures = True
             self._finish_sequence(f"测量完成，但自动保存失败，已停止：{exc}", "#CC0000")
             return
+        for power_id, power_result in getattr(task, "power_results", {}).items():
+            power_item = self.config_service.get_test_item(power_id)
+            power_previous = {
+                column: QTableWidgetItem(cell) if cell is not None else None
+                for column in self._project_columns_by_id.get(power_id, [])
+                for cell in [self.ui.tableWidget.item(self._sequence_row, column)]
+            }
+            try:
+                self._write_test_result(self._sequence_row, power_item, power_result)
+                self._run_had_failures |= power_result.status in {TestStatus.FAILED, TestStatus.ERROR}
+            except Exception as exc:
+                for column, previous in power_previous.items():
+                    if previous is None:
+                        self.ui.tableWidget.takeItem(self._sequence_row, column)
+                    else:
+                        self.ui.tableWidget.setItem(self._sequence_row, column, previous)
+                self._run_had_failures = True
+                self._finish_sequence(f"测量完成，但功耗自动保存失败，已停止：{exc}", "#CC0000")
+                return
         self._next_test_index += 1
+        self._last_test_item_id = item.item_id
         failed = result.status in {TestStatus.FAILED, TestStatus.ERROR}
         self._run_had_failures |= failed
         if self._cancel_requested:
@@ -1006,7 +1344,9 @@ class MainWindow(QMainWindow):
                 "#CC0000" if failed else "#FFFF00",
             )
             return
-        if failed and item.pause_on_failure and not self._full_speed:
+        missing_power = result.metadata.get("unavailable_instrument") == "power_supply"
+        missing_dependencies = bool(result.metadata.get("missing_dependencies"))
+        if failed and item.pause_on_failure and not self._full_speed and not missing_power and not missing_dependencies:
             self._finish_sequence(
                 f"测试不合格，已暂停：{item.name}；{result.message or result.status.value}", "#CC0000",
             )
@@ -1029,6 +1369,29 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("正在停止测试，等待当前仪器操作返回并关闭输出…")
 
     def _finish_sequence(self, message: str, color: str) -> None:
+        if isinstance(self.test_execution_service, TestExecutionService):
+            self.statusBar().showMessage("测试已结束，正在恢复自动校准和本地面板操作…")
+            self.ui.pushButton_11.setEnabled(False)
+            worker = BackgroundTask(self.test_execution_service.finish_test_session, self)
+            self._worker = worker
+            worker.finished.connect(lambda: self._on_test_session_finished(message, color))
+            worker.start()
+            return
+        self._complete_sequence(message, color)
+
+    def _on_test_session_finished(self, message: str, color: str) -> None:
+        worker = self._worker
+        worker.wait()
+        errors = [str(worker.error)] if worker.error else worker.result
+        self._worker = None
+        worker.deleteLater()
+        if errors:
+            detail = "；".join(errors)
+            logging.getLogger(__name__).warning("测试结束时仪器恢复失败：%s", detail)
+            message += f"；仪器恢复异常：{detail}"
+        self._complete_sequence(message, color)
+
+    def _complete_sequence(self, message: str, color: str) -> None:
         self._execution_active = False
         self._active_workflow_run_id = None
         self._set_execution_controls_enabled(not self._close_requested)
@@ -1207,6 +1570,8 @@ class MainWindow(QMainWindow):
         message: str,
     ) -> None:
         cell = QTableWidgetItem(format(float(value), ".6g"))
+        cell.setData(RESULT_VALUE_ROLE, float(value))
+        cell.setData(RESULT_UNIT_ROLE, unit)
         cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         cell.setToolTip(f"{message}\n单位：{unit}".strip())
         if passed is True:
@@ -1290,6 +1655,8 @@ class MainWindow(QMainWindow):
                 if column is None:
                     continue
                 cell = QTableWidgetItem(stored_cell.display_text)
+                cell.setData(RESULT_VALUE_ROLE, stored_cell.numeric_value)
+                cell.setData(RESULT_UNIT_ROLE, stored_cell.unit)
                 cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 cell.setToolTip(
                     f"{stored_cell.message}\n单位：{stored_cell.unit}".strip()
@@ -1327,8 +1694,15 @@ class MainWindow(QMainWindow):
         ):
             widget.setEnabled(enabled)
         self.ui.comboBox.setEnabled(enabled and self.ui.comboBox.count() > 0)
+        self.ui.pushButton_13.setEnabled(enabled and self.selection_service.has_project and bool(self._table_columns))
+        self.ui.getCurve.setEnabled(enabled and self.selection_service.has_project and bool(self._table_columns))
+        self.ui.actionTestSelectedCell.setEnabled(enabled and self.selection_service.has_project)
         self.ui.pushButton_11.setEnabled(self._execution_active and not self._cancel_requested)
         self.ui.actiondaoru.setEnabled(enabled)
+        self.ui.actionManageMethods.setEnabled(enabled)
+        self.ui.actionExportConfig.setEnabled(enabled and bool(self.config_service.configs))
+        self.ui.actionExportAllConfigs.setEnabled(enabled and bool(self.config_service.configs))
+        self.ui.actionExportResults.setEnabled(enabled and self.selection_service.has_project and bool(self._table_columns))
         self.ui.actionNewConfig.setEnabled(enabled and bool(self.config_service.configs))
         self.ui.actionEditConfig.setEnabled(enabled and bool(self.config_service.configs))
         self.ui.actionExportHistory.setEnabled(
@@ -1336,7 +1710,7 @@ class MainWindow(QMainWindow):
         )
         self.ui.menu_2.setEnabled(enabled and bool(self.config_service.configs))
         for widget in self.child_windows.values():
-            widget.setEnabled(enabled or isinstance(widget, WorkflowMonitorDialog))
+            widget.setEnabled(enabled or isinstance(widget, (WorkflowMonitorDialog, AttachedToolWindow)))
 
     def _show_test_warning(self, title: str, message: str) -> None:
         self.set_status_indicator_color("#CC0000")
@@ -1416,7 +1790,10 @@ class MainWindow(QMainWindow):
 
     def _register_child_window(self, window_name: str, widget: QWidget) -> None:
         self.child_windows[window_name] = widget
-        widget.destroyed.connect(lambda *_args, name=window_name: self.child_windows.pop(name, None))
+        def unregister(*_args):
+            if self.child_windows.get(window_name) is widget:
+                self.child_windows.pop(window_name, None)
+        widget.destroyed.connect(unregister)
 
     def closeEvent(self, event) -> None:
         self._save_settings()
@@ -1426,6 +1803,9 @@ class MainWindow(QMainWindow):
             if self._execution_active:
                 self.cancel_testing()
             self._set_execution_controls_enabled(False)
+            connect_window = self.child_windows.get("connect_window")
+            if isinstance(connect_window, InstrumentConnectionWindow):
+                connect_window.close()
             self._maybe_shutdown()
             return
         for widget in list(self.child_windows.values()):
@@ -1455,5 +1835,5 @@ class MainWindow(QMainWindow):
         self._shutdown_worker = None
         self._shutdown_complete = True
         if errors:
-            QMessageBox.warning(self, "退出时仪器清理失败", "\n".join(errors))
+            logging.getLogger(__name__).warning("退出时仪器清理失败：%s", "\n".join(errors))
         self.close()

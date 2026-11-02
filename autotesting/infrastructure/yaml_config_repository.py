@@ -36,6 +36,8 @@ class YamlConfigRepository:
         for index, data in enumerate(documents, start=1):
             if not isinstance(data, dict):
                 raise ConfigurationError(f"YAML 第 {index} 个文档的顶层内容必须是对象")
+            if "methods" in data and "project" not in data:
+                raise ConfigurationError("这是方法库文件，请通过“管理自定义方法 → 导入方法”导入")
             configs.append(ProjectConfig.from_mapping(data))
         names = [config.project.name for config in configs]
         duplicates = sorted({name for name in names if names.count(name) > 1})
