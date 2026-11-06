@@ -26,11 +26,15 @@ class Ui_ResultCurveDialog(object):
             ResultCurveDialog.setObjectName(u"ResultCurveDialog")
         ResultCurveDialog.resize(1120, 740)
         ResultCurveDialog.setMinimumSize(QSize(860, 580))
+        ResultCurveDialog.setProperty(u"windowSurface", True)
         self.rootLayout = QVBoxLayout(ResultCurveDialog)
+        self.rootLayout.setSpacing(10)
         self.rootLayout.setObjectName(u"rootLayout")
+        self.rootLayout.setContentsMargins(16, 16, 16, 16)
         self.summaryLabel = QLabel(ResultCurveDialog)
         self.summaryLabel.setObjectName(u"summaryLabel")
         self.summaryLabel.setWordWrap(True)
+        self.summaryLabel.setProperty(u"uiRole", u"section")
 
         self.rootLayout.addWidget(self.summaryLabel)
 
@@ -95,6 +99,7 @@ class Ui_ResultCurveDialog(object):
 
         self.resetButton = QPushButton(ResultCurveDialog)
         self.resetButton.setObjectName(u"resetButton")
+        self.resetButton.setAutoDefault(False)
 
         self.controlsLayout.addWidget(self.resetButton)
 
@@ -111,6 +116,7 @@ class Ui_ResultCurveDialog(object):
         self.pnLayout.setContentsMargins(0, 0, 0, 0)
         self.pnLabel = QLabel(self.pnPanel)
         self.pnLabel.setObjectName(u"pnLabel")
+        self.pnLabel.setProperty(u"uiRole", u"section")
 
         self.pnLayout.addWidget(self.pnLabel)
 
@@ -123,11 +129,13 @@ class Ui_ResultCurveDialog(object):
         self.pnButtonsLayout.setObjectName(u"pnButtonsLayout")
         self.selectAllButton = QPushButton(self.pnPanel)
         self.selectAllButton.setObjectName(u"selectAllButton")
+        self.selectAllButton.setAutoDefault(False)
 
         self.pnButtonsLayout.addWidget(self.selectAllButton)
 
         self.selectNoneButton = QPushButton(self.pnPanel)
         self.selectNoneButton.setObjectName(u"selectNoneButton")
+        self.selectNoneButton.setAutoDefault(False)
 
         self.pnButtonsLayout.addWidget(self.selectNoneButton)
 
@@ -144,12 +152,14 @@ class Ui_ResultCurveDialog(object):
         self.statusLabel = QLabel(ResultCurveDialog)
         self.statusLabel.setObjectName(u"statusLabel")
         self.statusLabel.setWordWrap(True)
+        self.statusLabel.setProperty(u"uiRole", u"muted")
 
         self.rootLayout.addWidget(self.statusLabel)
 
         self.helpLabel = QLabel(ResultCurveDialog)
         self.helpLabel.setObjectName(u"helpLabel")
         self.helpLabel.setWordWrap(True)
+        self.helpLabel.setProperty(u"uiRole", u"muted")
 
         self.rootLayout.addWidget(self.helpLabel)
 
@@ -157,6 +167,8 @@ class Ui_ResultCurveDialog(object):
         self.footerLayout.setObjectName(u"footerLayout")
         self.saveImageButton = QPushButton(ResultCurveDialog)
         self.saveImageButton.setObjectName(u"saveImageButton")
+        self.saveImageButton.setProperty(u"uiRole", u"primary")
+        self.saveImageButton.setAutoDefault(False)
 
         self.footerLayout.addWidget(self.saveImageButton)
 
@@ -166,6 +178,7 @@ class Ui_ResultCurveDialog(object):
 
         self.closeButton = QPushButton(ResultCurveDialog)
         self.closeButton.setObjectName(u"closeButton")
+        self.closeButton.setAutoDefault(False)
 
         self.footerLayout.addWidget(self.closeButton)
 

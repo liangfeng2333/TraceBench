@@ -2,38 +2,145 @@
 <ui version="4.0">
  <class>ConfigEditorDialog</class>
  <widget class="QDialog" name="ConfigEditorDialog">
-  <property name="geometry"><rect><x>0</x><y>0</y><width>1000</width><height>680</height></rect></property>
-  <property name="minimumSize"><size><width>760</width><height>500</height></size></property>
-  <property name="windowTitle"><string>项目配置</string></property>
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>1160</width>
+    <height>820</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>项目配置</string>
+  </property>
   <layout class="QVBoxLayout" name="rootLayout">
    <item>
     <widget class="QGroupBox" name="projectGroup">
-     <property name="title"><string>当前项目</string></property>
-     <property name="sizePolicy"><sizepolicy hsizetype="Preferred" vsizetype="Maximum"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
-     <layout class="QFormLayout" name="projectForm">
-      <item row="0" column="0"><widget class="QLabel" name="projectNameLabel"><property name="text"><string>项目名称</string></property></widget></item>
-      <item row="0" column="1"><widget class="QLineEdit" name="projectNameEdit"/></item>
-      <item row="1" column="0"><widget class="QLabel" name="versionLabel"><property name="text"><string>版本</string></property></widget></item>
-      <item row="1" column="1"><widget class="QLineEdit" name="versionEdit"/></item>
-      <item row="2" column="0"><widget class="QLabel" name="descriptionLabel"><property name="text"><string>说明</string></property></widget></item>
-      <item row="2" column="1"><widget class="QLineEdit" name="descriptionEdit"/></item>
+     <property name="title">
+      <string>当前项目</string>
+     </property>
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Preferred" vsizetype="Maximum">
+       <horstretch>0</horstretch>
+       <verstretch>0</verstretch>
+      </sizepolicy>
+     </property>
+     <layout class="QGridLayout" name="projectForm">
+      <item row="0" column="0">
+       <widget class="QLabel" name="projectNameLabel">
+        <property name="text">
+         <string>项目名称</string>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="QLineEdit" name="projectNameEdit" />
+      </item>
+      <item row="0" column="2">
+       <widget class="QLabel" name="versionLabel">
+        <property name="text">
+         <string>版本</string>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="3">
+       <widget class="QLineEdit" name="versionEdit">
+        <property name="maximumSize">
+         <size>
+          <width>160</width>
+          <height>16777215</height>
+         </size>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="descriptionLabel">
+        <property name="text">
+         <string>说明</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="1" colspan="3">
+       <widget class="QLineEdit" name="descriptionEdit" />
+      </item>
      </layout>
     </widget>
    </item>
    <item>
     <widget class="QSplitter" name="editorSplitter">
-     <property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property>
+     <property name="orientation">
+      <enum>Qt::Orientation::Horizontal</enum>
+     </property>
      <widget class="QWidget" name="itemsPane">
       <layout class="QVBoxLayout" name="itemsLayout">
-       <item><widget class="QLabel" name="itemsLabel"><property name="text"><string>测试项目（按列表顺序执行）</string></property></widget></item>
-       <item><widget class="QListWidget" name="itemList"/></item>
+       <item>
+        <widget class="QLabel" name="itemsLabel">
+         <property name="text">
+          <string>测试项目（按列表顺序执行）</string>
+         </property>
+         <property name="uiRole" stdset="0">
+          <string notr="true">section</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QListWidget" name="itemList" />
+       </item>
        <item>
         <layout class="QGridLayout" name="itemButtonsLayout">
-         <item row="0" column="0"><widget class="QPushButton" name="addItemButton"><property name="text"><string>新增</string></property></widget></item>
-         <item row="0" column="1"><widget class="QPushButton" name="copyItemButton"><property name="text"><string>复制</string></property></widget></item>
-         <item row="0" column="2"><widget class="QPushButton" name="deleteItemButton"><property name="text"><string>删除</string></property></widget></item>
-         <item row="1" column="0"><widget class="QPushButton" name="moveUpButton"><property name="text"><string>上移</string></property></widget></item>
-         <item row="1" column="1"><widget class="QPushButton" name="moveDownButton"><property name="text"><string>下移</string></property></widget></item>
+         <item row="0" column="0">
+          <widget class="QPushButton" name="addItemButton">
+           <property name="text">
+            <string>新增</string>
+           </property>
+           <property name="autoDefault">
+            <bool>false</bool>
+           </property>
+          </widget>
+         </item>
+         <item row="0" column="1">
+          <widget class="QPushButton" name="copyItemButton">
+           <property name="text">
+            <string>复制</string>
+           </property>
+           <property name="autoDefault">
+            <bool>false</bool>
+           </property>
+          </widget>
+         </item>
+         <item row="0" column="2">
+          <widget class="QPushButton" name="deleteItemButton">
+           <property name="text">
+            <string>删除</string>
+           </property>
+           <property name="uiRole" stdset="0">
+            <string notr="true">danger</string>
+           </property>
+           <property name="autoDefault">
+            <bool>false</bool>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="0">
+          <widget class="QPushButton" name="moveUpButton">
+           <property name="text">
+            <string>上移</string>
+           </property>
+           <property name="autoDefault">
+            <bool>false</bool>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="1">
+          <widget class="QPushButton" name="moveDownButton">
+           <property name="text">
+            <string>下移</string>
+           </property>
+           <property name="autoDefault">
+            <bool>false</bool>
+           </property>
+          </widget>
+         </item>
         </layout>
        </item>
       </layout>
@@ -42,77 +149,402 @@
       <layout class="QVBoxLayout" name="detailsLayout">
        <item>
         <widget class="QGroupBox" name="itemGroup">
-         <property name="title"><string>测试项</string></property>
+         <property name="title">
+          <string>测试项</string>
+         </property>
          <layout class="QFormLayout" name="itemForm">
-          <item row="0" column="0"><widget class="QLabel" name="itemIdLabel"><property name="text"><string>唯一 ID</string></property></widget></item>
-          <item row="0" column="1"><widget class="QLineEdit" name="itemIdEdit"><property name="readOnly"><bool>true</bool></property></widget></item>
-          <item row="1" column="0"><widget class="QLabel" name="itemNameLabel"><property name="text"><string>显示名称</string></property></widget></item>
-          <item row="1" column="1"><widget class="QLineEdit" name="itemNameEdit"/></item>
-          <item row="2" column="0"><widget class="QLabel" name="stepLabel"><property name="text"><string>测试方法</string></property></widget></item>
+          <item row="0" column="0">
+           <widget class="QLabel" name="itemIdLabel">
+            <property name="text">
+             <string>唯一 ID</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QLineEdit" name="itemIdEdit">
+            <property name="readOnly">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="0">
+           <widget class="QLabel" name="itemNameLabel">
+            <property name="text">
+             <string>显示名称</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="1">
+           <widget class="QLineEdit" name="itemNameEdit" />
+          </item>
+          <item row="2" column="0">
+           <widget class="QLabel" name="stepLabel">
+            <property name="text">
+             <string>测试方法</string>
+            </property>
+           </widget>
+          </item>
           <item row="2" column="1">
            <layout class="QHBoxLayout" name="stepControlsLayout">
-            <item><widget class="QComboBox" name="stepCombo"/></item>
-            <item><widget class="QPushButton" name="editWorkflowButton"><property name="sizePolicy"><sizepolicy hsizetype="Maximum" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property><property name="text"><string>编辑流程...</string></property></widget></item>
+            <item>
+             <widget class="QComboBox" name="stepCombo" />
+            </item>
+            <item>
+             <widget class="QPushButton" name="editWorkflowButton">
+              <property name="sizePolicy">
+               <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+                <horstretch>0</horstretch>
+                <verstretch>0</verstretch>
+               </sizepolicy>
+              </property>
+              <property name="text">
+               <string>编辑流程...</string>
+              </property>
+              <property name="autoDefault">
+               <bool>false</bool>
+              </property>
+             </widget>
+            </item>
            </layout>
           </item>
           <item row="3" column="1">
            <layout class="QHBoxLayout" name="itemOptionsLayout">
-            <item><widget class="QCheckBox" name="defaultSelectedCheckBox"><property name="text"><string>默认选中</string></property><property name="toolTip"><string>取消后，导入配置时该项位于待测项中；仍可手动加入测试项</string></property><property name="checked"><bool>true</bool></property></widget></item>
-            <item><widget class="QCheckBox" name="pauseOnFailureCheckBox"><property name="text"><string>失败暂停</string></property><property name="toolTip"><string>取消后，该测试项失败时继续执行下一项；单独测试仍在完成后暂停</string></property><property name="checked"><bool>true</bool></property></widget></item>
             <item>
-             <layout class="QHBoxLayout" name="powerOnLayout">
-              <property name="spacing"><number>4</number></property>
-              <item><widget class="QCheckBox" name="powerOnCheckBox"><property name="text"><string>开启电源</string></property><property name="toolTip"><string>测试此项前设置电压、限流并开启所选通道；电源未连接或操作失败时继续测试</string></property></widget></item>
-              <item><widget class="QComboBox" name="powerOnChannelCombo"><property name="toolTip"><string>开启电源的通道（1～3）</string></property></widget></item>
-              <item><widget class="QLineEdit" name="powerOnVoltageEdit"><property name="minimumSize"><size><width>65</width><height>0</height></size></property><property name="maximumSize"><size><width>80</width><height>16777215</height></size></property><property name="placeholderText"><string>电压(V)</string></property><property name="toolTip"><string>开启输出前设置的电压，单位 V；具体范围由电源型号和通道决定</string></property></widget></item>
-              <item><widget class="QLineEdit" name="powerOnCurrentEdit"><property name="minimumSize"><size><width>65</width><height>0</height></size></property><property name="maximumSize"><size><width>80</width><height>16777215</height></size></property><property name="placeholderText"><string>限流(A)</string></property><property name="toolTip"><string>开启输出前设置的限流，单位 A；留空保持原设置，具体范围由电源型号和通道决定</string></property></widget></item>
-             </layout>
+             <widget class="QCheckBox" name="defaultSelectedCheckBox">
+              <property name="text">
+               <string>默认选中</string>
+              </property>
+              <property name="toolTip">
+               <string>取消后，导入配置时该项位于待测项中；仍可手动加入测试项</string>
+              </property>
+              <property name="checked">
+               <bool>true</bool>
+              </property>
+             </widget>
             </item>
             <item>
-             <layout class="QHBoxLayout" name="powerOffLayout">
-              <property name="spacing"><number>4</number></property>
-              <item><widget class="QCheckBox" name="powerOffCheckBox"><property name="text"><string>关闭电源</string></property><property name="toolTip"><string>此项测试正常完成后关闭所选通道；测试报错或取消时保持输出状态，电源操作失败不影响测试</string></property></widget></item>
-              <item><widget class="QComboBox" name="powerOffChannelCombo"><property name="toolTip"><string>关闭电源的通道（1～3）</string></property></widget></item>
-             </layout>
+             <widget class="QCheckBox" name="pauseOnFailureCheckBox">
+              <property name="text">
+               <string>失败暂停</string>
+              </property>
+              <property name="toolTip">
+               <string>取消后，该测试项失败时继续执行下一项；单独测试仍在完成后暂停</string>
+              </property>
+              <property name="checked">
+               <bool>true</bool>
+              </property>
+             </widget>
             </item>
-            <item><spacer name="itemOptionsSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
+            <item>
+             <spacer name="itemOptionsSpacer">
+              <property name="orientation">
+               <enum>Qt::Orientation::Horizontal</enum>
+              </property>
+              <property name="sizeHint" stdset="0">
+               <size>
+                <width>40</width>
+                <height>20</height>
+               </size>
+              </property>
+             </spacer>
+            </item>
+           </layout>
+          </item>
+          <item row="4" column="1">
+           <layout class="QHBoxLayout" name="powerOnLayout">
+            <property name="spacing">
+             <number>4</number>
+            </property>
+            <item>
+             <widget class="QCheckBox" name="powerOnCheckBox">
+              <property name="text">
+               <string>开启电源</string>
+              </property>
+              <property name="toolTip">
+               <string>测试此项前设置电压、限流并开启所选通道；电源未连接或操作失败时继续测试</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="powerOnChannelCombo">
+              <property name="toolTip">
+               <string>开启电源的通道（1～3）</string>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>90</width>
+                <height>16777215</height>
+               </size>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLineEdit" name="powerOnVoltageEdit">
+              <property name="minimumSize">
+               <size>
+                <width>65</width>
+                <height>0</height>
+               </size>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>80</width>
+                <height>16777215</height>
+               </size>
+              </property>
+              <property name="placeholderText">
+               <string>电压(V)</string>
+              </property>
+              <property name="toolTip">
+               <string>开启输出前设置的电压，单位 V；具体范围由电源型号和通道决定</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLineEdit" name="powerOnCurrentEdit">
+              <property name="minimumSize">
+               <size>
+                <width>65</width>
+                <height>0</height>
+               </size>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>80</width>
+                <height>16777215</height>
+               </size>
+              </property>
+              <property name="placeholderText">
+               <string>限流(A)</string>
+              </property>
+              <property name="toolTip">
+               <string>开启输出前设置的限流，单位 A；留空保持原设置，具体范围由电源型号和通道决定</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="powerOnEndSpacer">
+              <property name="orientation">
+               <enum>Qt::Orientation::Horizontal</enum>
+              </property>
+             </spacer>
+            </item>
+           </layout>
+          </item>
+          <item row="5" column="1">
+           <layout class="QHBoxLayout" name="powerOffLayout">
+            <property name="spacing">
+             <number>4</number>
+            </property>
+            <item>
+             <widget class="QCheckBox" name="powerOffCheckBox">
+              <property name="text">
+               <string>关闭电源</string>
+              </property>
+              <property name="toolTip">
+               <string>此项测试正常完成后关闭所选通道；测试报错或取消时保持输出状态，电源操作失败不影响测试</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="powerOffChannelCombo">
+              <property name="toolTip">
+               <string>关闭电源的通道（1～3）</string>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>90</width>
+                <height>16777215</height>
+               </size>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="powerOffEndSpacer">
+              <property name="orientation">
+               <enum>Qt::Orientation::Horizontal</enum>
+              </property>
+             </spacer>
+            </item>
            </layout>
           </item>
          </layout>
         </widget>
        </item>
-       <item><widget class="QLabel" name="parametersLabel"><property name="text"><string>测试参数</string></property></widget></item>
+       <item>
+        <widget class="QLabel" name="parametersLabel">
+         <property name="text">
+          <string>测试参数</string>
+         </property>
+         <property name="uiRole" stdset="0">
+          <string notr="true">section</string>
+         </property>
+        </widget>
+       </item>
        <item>
         <widget class="QTableWidget" name="parameterTable">
-         <property name="alternatingRowColors"><bool>true</bool></property>
-         <property name="selectionBehavior"><enum>QAbstractItemView::SelectionBehavior::SelectRows</enum></property>
-         <column><property name="text"><string>参数</string></property></column>
-         <column><property name="text"><string>值</string></property></column>
-         <column><property name="text"><string>单位</string></property></column>
+         <property name="alternatingRowColors">
+          <bool>true</bool>
+         </property>
+         <property name="selectionBehavior">
+          <enum>QAbstractItemView::SelectionBehavior::SelectRows</enum>
+         </property>
+         <column>
+          <property name="text">
+           <string>参数</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>值</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>单位</string>
+          </property>
+         </column>
         </widget>
        </item>
        <item>
         <layout class="QHBoxLayout" name="parameterButtonsLayout">
-         <item><widget class="QPushButton" name="addParameterButton"><property name="text"><string>添加参数</string></property></widget></item>
-         <item><widget class="QPushButton" name="deleteParameterButton"><property name="text"><string>移除参数</string></property></widget></item>
-         <item><spacer name="parameterSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
+         <item>
+          <widget class="QPushButton" name="addParameterButton">
+           <property name="text">
+            <string>添加参数</string>
+           </property>
+           <property name="autoDefault">
+            <bool>false</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="deleteParameterButton">
+           <property name="text">
+            <string>移除参数</string>
+           </property>
+           <property name="uiRole" stdset="0">
+            <string notr="true">danger</string>
+           </property>
+           <property name="autoDefault">
+            <bool>false</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="parameterSpacer">
+           <property name="orientation">
+            <enum>Qt::Orientation::Horizontal</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>40</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
         </layout>
        </item>
-       <item><widget class="QLabel" name="parameterHint"><property name="text"><string>多个数值用英文逗号分隔；复杂参数可填写 YAML 列表或对象。</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+       <item>
+        <widget class="QLabel" name="parameterHint">
+         <property name="text">
+          <string>多个数值用英文逗号分隔；复杂参数可填写 YAML 列表或对象。</string>
+         </property>
+         <property name="wordWrap">
+          <bool>true</bool>
+         </property>
+         <property name="uiRole" stdset="0">
+          <string notr="true">muted</string>
+         </property>
+        </widget>
+       </item>
       </layout>
      </widget>
     </widget>
    </item>
    <item>
     <layout class="QHBoxLayout" name="footerLayout">
-     <item><widget class="QLabel" name="pathLabel"><property name="text"><string>未关联文件</string></property><property name="textInteractionFlags"><set>Qt::TextInteractionFlag::TextSelectableByMouse</set></property></widget></item>
-     <item><spacer name="footerSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
-     <item><widget class="QPushButton" name="cancelButton"><property name="text"><string>取消</string></property></widget></item>
-     <item><widget class="QPushButton" name="saveButton"><property name="text"><string>校验并保存</string></property><property name="default"><bool>true</bool></property></widget></item>
+     <item>
+      <widget class="QLabel" name="pathLabel">
+       <property name="text">
+        <string>未关联文件</string>
+       </property>
+       <property name="textInteractionFlags">
+        <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
+       </property>
+       <property name="uiRole" stdset="0">
+        <string notr="true">muted</string>
+       </property>
+       <property name="wordWrap">
+        <bool>false</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="footerSpacer">
+       <property name="orientation">
+        <enum>Qt::Orientation::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>40</width>
+         <height>20</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="cancelButton">
+       <property name="text">
+        <string>取消</string>
+       </property>
+       <property name="autoDefault">
+        <bool>false</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="saveButton">
+       <property name="text">
+        <string>校验并保存</string>
+       </property>
+       <property name="default">
+        <bool>true</bool>
+       </property>
+       <property name="uiRole" stdset="0">
+        <string notr="true">primary</string>
+       </property>
+      </widget>
+     </item>
     </layout>
    </item>
+   <property name="leftMargin">
+    <number>16</number>
+   </property>
+   <property name="topMargin">
+    <number>16</number>
+   </property>
+   <property name="rightMargin">
+    <number>16</number>
+   </property>
+   <property name="bottomMargin">
+    <number>16</number>
+   </property>
+   <property name="spacing">
+    <number>10</number>
+   </property>
   </layout>
+  <property name="windowSurface" stdset="0">
+   <bool>true</bool>
+  </property>
+  <property name="minimumSize">
+   <size>
+    <width>960</width>
+    <height>720</height>
+   </size>
+  </property>
  </widget>
- <resources/>
- <connections/>
+ <resources />
+ <connections />
 </ui>

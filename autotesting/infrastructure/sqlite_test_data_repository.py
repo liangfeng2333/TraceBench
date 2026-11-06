@@ -28,13 +28,7 @@ class SqliteTestDataRepository:
     def ensure_row(self, project_key: str, pn: str) -> None:
         try:
             with self._connect() as connection:
-                connection.execute(
-                    """
-                    INSERT OR IGNORE INTO test_rows(project_key, pn)
-                    VALUES (?, ?)
-                    """,
-                    (project_key, pn),
-                )
+                self._ensure_current_row(connection, project_key, pn)
         except sqlite3.Error as exc:
             raise TestDataPersistenceError(f"无法自动保存 PN 行 {pn}: {exc}") from exc
 
@@ -54,10 +48,7 @@ class SqliteTestDataRepository:
             )
         try:
             with self._connect() as connection:
-                connection.execute(
-                    "INSERT OR IGNORE INTO test_rows(project_key, pn) VALUES (?, ?)",
-                    (project_key, pn),
-                )
+                self._ensure_current_row(connection, project_key, pn)
                 attempt_id = connection.execute(
                     """
                     INSERT INTO test_attempts(
@@ -175,7 +166,7 @@ class SqliteTestDataRepository:
         """保存取消等过程记录，保留 test_cells 中原有数值。"""
         try:
             with self._connect() as connection:
-                connection.execute("INSERT OR IGNORE INTO test_rows(project_key, pn) VALUES (?, ?)", (project_key, pn))
+                self._ensure_current_row(connection, project_key, pn)
                 connection.execute("""
                     INSERT INTO test_attempts(project_key, pn, item_id, item_name, step, status,
                                               message, config_sha256, result_json)
@@ -251,8 +242,8 @@ class SqliteTestDataRepository:
                     FROM test_rows AS r
                     LEFT JOIN test_cells AS c
                         ON c.project_key = r.project_key AND c.pn = r.pn
-                    WHERE r.project_key = ?
-                    ORDER BY r.row_order, c.column_key
+                    WHERE r.project_key = ? AND r.table_visible = 1
+                    ORDER BY r.table_order, r.row_order, c.column_key
                     """,
                     (project_key,),
                 ).fetchall()
@@ -272,6 +263,36 @@ class SqliteTestDataRepository:
                 return tuple(StoredTestRow(pn, tuple(cells)) for pn, cells in grouped)
         except sqlite3.Error as exc:
             raise TestDataPersistenceError(f"无法恢复项目测试数据: {exc}") from exc
+
+    @staticmethod
+    def _ensure_current_row(connection, project_key, pn):
+        connection.execute("""
+            INSERT INTO test_rows(project_key, pn, table_order)
+            VALUES (?, ?, (SELECT COALESCE(MAX(table_order), -1) + 1 FROM test_rows WHERE project_key = ?))
+            ON CONFLICT(project_key, pn) DO UPDATE SET
+                table_order = CASE WHEN table_visible = 0 THEN excluded.table_order ELSE table_order END,
+                table_visible = 1
+        """, (project_key, pn, project_key))
+
+    def replace_current_rows(self, project_key: str, rows: Sequence[StoredTestRow]) -> None:
+        """原子替换当前表，历史记录的 PN、时间与测量值保持原样。"""
+        try:
+            with self._connect() as connection:
+                # test_attempts 引用 test_rows，保留行身份以免级联删除历史。
+                connection.execute("UPDATE test_rows SET table_visible = 0 WHERE project_key = ?", (project_key,))
+                connection.execute("DELETE FROM test_cells WHERE project_key = ?", (project_key,))
+                for order, row in enumerate(rows):
+                    self._ensure_current_row(connection, project_key, row.pn)
+                    connection.execute("UPDATE test_rows SET table_order = ? WHERE project_key = ? AND pn = ?",
+                                       (order, project_key, row.pn))
+                    connection.executemany("""
+                        INSERT INTO test_cells(project_key, pn, column_key, item_id, display_text,
+                                               numeric_value, unit, status, message)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, [(project_key, row.pn, cell.column_key, cell.item_id, cell.display_text,
+                            cell.numeric_value, cell.unit, cell.status, cell.message) for cell in row.cells])
+        except sqlite3.Error as exc:
+            raise TestDataPersistenceError(f"无法保存结果表编辑: {exc}") from exc
 
     def _initialize(self) -> None:
         try:
@@ -344,6 +365,12 @@ class SqliteTestDataRepository:
                 columns = {row[1] for row in connection.execute("PRAGMA table_info(test_attempts)")}
                 if "result_json" not in columns:
                     connection.execute("ALTER TABLE test_attempts ADD COLUMN result_json TEXT NOT NULL DEFAULT ''")
+                row_columns = {row[1] for row in connection.execute("PRAGMA table_info(test_rows)")}
+                if "table_visible" not in row_columns:
+                    connection.execute("ALTER TABLE test_rows ADD COLUMN table_visible INTEGER NOT NULL DEFAULT 1")
+                if "table_order" not in row_columns:
+                    connection.execute("ALTER TABLE test_rows ADD COLUMN table_order INTEGER NOT NULL DEFAULT 0")
+                    connection.execute("UPDATE test_rows SET table_order = row_order")
         except sqlite3.Error as exc:
             raise TestDataPersistenceError(f"无法初始化测试数据数据库: {exc}") from exc
 

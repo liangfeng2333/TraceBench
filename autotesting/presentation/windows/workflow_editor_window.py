@@ -18,6 +18,8 @@ from autotesting.application.workflow_inputs import INPUT_TYPES, input_specs
 from autotesting.presentation.windows.workflow_expression_edit import expression_widget
 from autotesting.presentation.windows.workflow_serial_frame_editor import SerialFrameEditor
 from autotesting.presentation.windows.combo_wheel_guard import ScrollSafeComboBox
+from autotesting.presentation.theme import set_role, space_rows
+from autotesting.presentation.windows.feedback_widgets import DraftIndicator, EmptyState
 from autotesting.presentation.windows.operation_progress import run_with_progress
 from autotesting.presentation.windows.list_edit_actions import ListEditActions, ListUndoHistory
 from autotesting.application.workflow_editing import clone_steps, walk_steps
@@ -46,6 +48,8 @@ class WorkflowEditorDialog(QDialog):
         self._step_clipboard = None
         self._undo_history = ListUndoHistory(self._restore_step_state)
         root = QVBoxLayout(self)
+        root.setContentsMargins(16, 16, 16, 16)
+        root.setSpacing(10)
         top = QHBoxLayout()
         top.addWidget(QLabel("方法名称"))
         self.name_edit = QLineEdit(self._workflow.get("name", "自定义方法"))
@@ -86,11 +90,15 @@ class WorkflowEditorDialog(QDialog):
         self.publish_button.clicked.connect(self.publish_method)
         policy_row.addWidget(self.publish_button)
         root.addLayout(policy_row)
-        root.addWidget(QLabel("从上到下执行；选中循环或条件分支后，可添加子步骤。双击主表格的流程结果可查看执行日志。"))
+        root.addWidget(QLabel("从上到下执行；选中循环或条件分支后，可添加子步骤。Shift+鼠标左键双击主表格的流程结果可查看执行日志。"))
         splitter = QSplitter(Qt.Orientation.Horizontal)
         root.addWidget(splitter, 1)
         self.tree = QTreeWidget()
         self.tree.setObjectName("workflowTree")
+        self.tree.setAlternatingRowColors(True)
+        self.tree.setUniformRowHeights(True)
+        space_rows(self.tree)
+        self.tree.setIndentation(22)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setToolTip('Ctrl / Shift 多选；右侧编辑当前步骤；Ctrl+C / Ctrl+V / Ctrl+X / Delete 操作选中步骤；Ctrl+Z 撤销列表操作')
         self.tree.setHeaderLabels(["测试步骤", "参数摘要"])
@@ -180,6 +188,12 @@ class WorkflowEditorDialog(QDialog):
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setText("应用到项目草稿")
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setToolTip("返回项目编辑窗口，校验并保存后才写入项目文件")
         self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        set_role(self.add_button, "accent")
+        set_role(self.delete_button, "danger")
+        set_role(self.publish_button, "accent")
+        set_role(self.validate_button, "accent")
+        set_role(self.status_label, "hint")
+        set_role(self.buttons.button(QDialogButtonBox.StandardButton.Save), "primary")
         self.buttons.accepted.connect(self.save_workflow)
         self.buttons.rejected.connect(self.reject)
         root.addWidget(self.buttons)
@@ -202,6 +216,10 @@ class WorkflowEditorDialog(QDialog):
             button.addAction(self.list_actions.actions['undo'])
         self.tree.itemSelectionChanged.connect(self._update_buttons)
         self._rebuild()
+        self.draft_indicator = DraftIndicator(self)
+        root.insertWidget(1, self.draft_indicator)
+        self.tree_empty = EmptyState(self.tree.viewport(), "从第一个步骤开始", "点击“添加步骤”，选择仪器操作、数据处理或流程控制。")
+        self.tree_empty.show_message(not self._workflow["steps"] and not self._workflow.get("cleanup"))
 
     def _toggle_advanced(self, enabled):
         self._capture()
@@ -652,6 +670,8 @@ class WorkflowEditorDialog(QDialog):
         self._cleanup_nodes = cleanup
         self.tree.resizeColumnToContents(0)
         self._rebuilding = False
+        if hasattr(self, "tree_empty"):
+            self.tree_empty.show_message(not self._workflow["steps"] and not self._workflow.get("cleanup"))
         emptied_main = selected is self._workflow['steps'] and not self._workflow['steps']
         if chosen is None and self.tree.topLevelItemCount() and not emptied_main:
             chosen = self.tree.topLevelItem(0)
@@ -728,6 +748,8 @@ class WorkflowEditorDialog(QDialog):
         }
 
     def _remember_step_edit(self, label, state):
+        if hasattr(self, "draft_indicator"):
+            self.draft_indicator.mark()
         previous = {id(item) for item in state['variable_items']}
         state['created_variables'] = tuple(self.variable_table.item(row, 0)
             for row in range(self.variable_table.rowCount())

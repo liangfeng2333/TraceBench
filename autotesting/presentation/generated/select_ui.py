@@ -24,14 +24,19 @@ class Ui_Form(object):
         if not Form.objectName():
             Form.setObjectName(u"Form")
         Form.resize(611, 423)
+        Form.setProperty(u"windowSurface", True)
+        Form.setMinimumSize(QSize(720, 460))
         self.rootLayout = QVBoxLayout(Form)
+        self.rootLayout.setSpacing(10)
         self.rootLayout.setObjectName(u"rootLayout")
+        self.rootLayout.setContentsMargins(16, 16, 16, 16)
         self.horizontalLayout = QHBoxLayout()
         self.horizontalLayout.setObjectName(u"horizontalLayout")
         self.verticalLayout = QVBoxLayout()
         self.verticalLayout.setObjectName(u"verticalLayout")
         self.label = QLabel(Form)
         self.label.setObjectName(u"label")
+        self.label.setProperty(u"uiRole", u"section")
 
         self.verticalLayout.addWidget(self.label)
 
@@ -53,21 +58,25 @@ class Ui_Form(object):
         self.verticalLayout_3.setObjectName(u"verticalLayout_3")
         self.pushButton = QPushButton(Form)
         self.pushButton.setObjectName(u"pushButton")
+        self.pushButton.setAutoDefault(False)
 
         self.verticalLayout_3.addWidget(self.pushButton)
 
         self.pushButton_2 = QPushButton(Form)
         self.pushButton_2.setObjectName(u"pushButton_2")
+        self.pushButton_2.setAutoDefault(False)
 
         self.verticalLayout_3.addWidget(self.pushButton_2)
 
         self.pushButton_3 = QPushButton(Form)
         self.pushButton_3.setObjectName(u"pushButton_3")
+        self.pushButton_3.setAutoDefault(False)
 
         self.verticalLayout_3.addWidget(self.pushButton_3)
 
         self.pushButton_4 = QPushButton(Form)
         self.pushButton_4.setObjectName(u"pushButton_4")
+        self.pushButton_4.setAutoDefault(False)
 
         self.verticalLayout_3.addWidget(self.pushButton_4)
 
@@ -78,6 +87,7 @@ class Ui_Form(object):
         self.verticalLayout_2.setObjectName(u"verticalLayout_2")
         self.label_2 = QLabel(Form)
         self.label_2.setObjectName(u"label_2")
+        self.label_2.setProperty(u"uiRole", u"section")
 
         self.verticalLayout_2.addWidget(self.label_2)
 
@@ -110,11 +120,14 @@ class Ui_Form(object):
 
         self.defaultButton = QPushButton(Form)
         self.defaultButton.setObjectName(u"defaultButton")
+        self.defaultButton.setAutoDefault(False)
 
         self.buttonLayout.addWidget(self.defaultButton)
 
         self.confirmButton = QPushButton(Form)
         self.confirmButton.setObjectName(u"confirmButton")
+        self.confirmButton.setProperty(u"uiRole", u"primary")
+        self.confirmButton.setAutoDefault(False)
 
         self.buttonLayout.addWidget(self.confirmButton)
 
@@ -131,7 +144,7 @@ class Ui_Form(object):
 
     def retranslateUi(self, Form):
         Form.setWindowTitle(QCoreApplication.translate("Form", u"Form", None))
-        self.label.setText(QCoreApplication.translate("Form", u"\u5f85\u6d4b\u9879", None))
+        self.label.setText(QCoreApplication.translate("Form", u"\u53ef\u9009\u6d4b\u8bd5\u9879", None))
 
         __sortingEnabled = self.listWidget.isSortingEnabled()
         self.listWidget.setSortingEnabled(False)
@@ -148,9 +161,21 @@ class Ui_Form(object):
         self.listWidget.setSortingEnabled(__sortingEnabled)
 
         self.pushButton.setText(QCoreApplication.translate("Form", u"<", None))
+#if QT_CONFIG(tooltip)
+        self.pushButton.setToolTip(QCoreApplication.translate("Form", u"\u79fb\u9664\u6240\u9009\u6d4b\u8bd5\u9879", None))
+#endif // QT_CONFIG(tooltip)
         self.pushButton_2.setText(QCoreApplication.translate("Form", u"<<", None))
+#if QT_CONFIG(tooltip)
+        self.pushButton_2.setToolTip(QCoreApplication.translate("Form", u"\u79fb\u9664\u5168\u90e8\u6d4b\u8bd5\u9879", None))
+#endif // QT_CONFIG(tooltip)
         self.pushButton_3.setText(QCoreApplication.translate("Form", u">", None))
+#if QT_CONFIG(tooltip)
+        self.pushButton_3.setToolTip(QCoreApplication.translate("Form", u"\u6dfb\u52a0\u6240\u9009\u6d4b\u8bd5\u9879", None))
+#endif // QT_CONFIG(tooltip)
         self.pushButton_4.setText(QCoreApplication.translate("Form", u">>", None))
+#if QT_CONFIG(tooltip)
+        self.pushButton_4.setToolTip(QCoreApplication.translate("Form", u"\u6dfb\u52a0\u5168\u90e8\u6d4b\u8bd5\u9879", None))
+#endif // QT_CONFIG(tooltip)
         self.label_2.setText(QCoreApplication.translate("Form", u"\u6d4b\u8bd5\u9879\uff08\u62d6\u52a8\u8c03\u6574\u987a\u5e8f\uff09", None))
 
         __sortingEnabled1 = self.listWidget_2.isSortingEnabled()

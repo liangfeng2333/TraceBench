@@ -16,6 +16,7 @@ from autotesting.domain.models import ConfigurationError
 from autotesting.presentation.windows.workflow_expression_edit import ExpressionEdit
 from autotesting.presentation.windows.combo_wheel_guard import ScrollSafeComboBox
 from autotesting.application.workflow_text import RUNTIME_TEXT_DEFAULTS
+from autotesting.presentation.theme import set_role, space_rows
 
 
 class ActionPicker(QDialog):
@@ -26,6 +27,8 @@ class ActionPicker(QDialog):
         self.selected_action = None
         self.in_loop = in_loop
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(10)
         layout.addWidget(QLabel("添加到：" + location))
         self.search = QLineEdit()
         self.search.setPlaceholderText("搜索步骤，例如：频率、峰值、RBW、双音、循环、功耗")
@@ -33,6 +36,8 @@ class ActionPicker(QDialog):
         layout.addWidget(self.search)
         row = QHBoxLayout()
         self.categories = QListWidget()
+        self.categories.setUniformItemSizes(True)
+        space_rows(self.categories)
         self.categories.addItems(["全部步骤", *CATEGORIES])
         self.categories.setMaximumWidth(140)
         row.addWidget(self.categories)
@@ -42,10 +47,13 @@ class ActionPicker(QDialog):
         self.description.setWordWrap(True)
         self.description.setMinimumWidth(200)
         self.description.setAlignment(Qt.AlignmentFlag.AlignTop)
+        set_role(self.description, "hint")
         row.addWidget(self.description, 1)
         layout.addLayout(row)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("添加步骤")
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        set_role(self.buttons.button(QDialogButtonBox.StandardButton.Ok), "primary")
         self.buttons.accepted.connect(self.choose)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)

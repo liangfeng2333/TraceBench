@@ -4,21 +4,25 @@ import hashlib
 import json
 import logging
 import math
+import time
+from collections import Counter, defaultdict
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from uuid import uuid4
 
-from PySide6.QtCore import Qt, Slot
+from PySide6.QtCore import QSize, QTimer, Qt, Signal, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QDoubleValidator, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
     QMainWindow,
     QLineEdit,
+    QLabel,
     QMessageBox,
     QTableWidgetItem,
+    QSizePolicy,
     QWidget,
 )
 
@@ -34,10 +38,11 @@ from autotesting.infrastructure.app_settings_repository import AppSettingsReposi
 from autotesting.infrastructure.csv_table_export import export_table_csv
 from autotesting.infrastructure.yaml_method_repository import TestMethodLibrary
 from autotesting.presentation.background_task import BackgroundTask
+from autotesting.presentation.theme import set_role
 from autotesting.presentation.workflow_prompt import WorkflowPromptController
 from autotesting.presentation.serial_port_controller import SerialPortController
 from autotesting.presentation.shortcut_bindings import MainWindowShortcuts, validate_bindings
-from autotesting.presentation.result_curve_data import RESULT_UNIT_ROLE, RESULT_VALUE_ROLE, capture_result_curves
+from autotesting.presentation.result_curve_data import RESULT_STATUS_ROLE, RESULT_UNIT_ROLE, RESULT_VALUE_ROLE, capture_result_curves
 from autotesting.domain.test_results import TestResult, TestStatus
 from autotesting.presentation.generated.main_window_ui import Ui_MainWindow as MainWindowUi
 from autotesting.presentation.windows.instrument_connection_window import InstrumentConnectionWindow
@@ -49,6 +54,9 @@ from autotesting.presentation.windows.workflow_monitor_window import WorkflowMon
 from autotesting.presentation.windows.serial_terminal_window import SerialTerminalWindow
 from autotesting.presentation.windows.shortcut_window import ShortcutWindow
 from autotesting.presentation.windows.attached_tool_window import AttachedToolWindow
+from autotesting.presentation.windows.menu_title_bar import MenuTitleBar
+from autotesting.presentation.windows.feedback_widgets import EmptyState, ResultCellDelegate
+from autotesting.presentation.windows.result_table_controls import ResultTableControls
 from autotesting.application.workflow_modules import workflow_columns
 from autotesting.presentation.windows.test_selection_window import TestSelectionWindow
 from autotesting.presentation.windows.wrapped_header import WrappedHeader
@@ -77,6 +85,8 @@ class _ProjectTableColumn:
 
 class MainWindow(QMainWindow):
     """处理界面交互，并把配置和选择业务委托给应用服务。"""
+
+    closed = Signal()
 
     def __init__(
         self,
@@ -136,6 +146,10 @@ class MainWindow(QMainWindow):
 
         self.ui = MainWindowUi()
         self.ui.setupUi(self)
+        self.setWindowTitle("射频自动化测试")
+        self.title_bar = MenuTitleBar(self, self.ui.menubar)
+        self.setMenuWidget(self.title_bar)
+        self._initialize_workspace_feedback()
         self._workflow_monitor_action = QAction("实时流程...", self)
         self._workflow_monitor_action.setEnabled(False)
         self._workflow_monitor_action.triggered.connect(self.open_workflow_monitor)
@@ -170,11 +184,12 @@ class MainWindow(QMainWindow):
         self.ui.DelayhorizontalSlider.valueChanged.connect(self._delay_slider_changed)
         self.ui.DelaylineEdit_3.editingFinished.connect(self._delay_text_finished)
         self.ui.tableWidget.setHorizontalHeader(WrappedHeader(self.ui.tableWidget))
-        self.ui.tableWidget.cellDoubleClicked.connect(self.show_workflow_log)
         table = self.ui.tableWidget
         table_font = table.font()
         table.setFont(table_font)
-        table.horizontalHeader().setFont(table_font)
+        header_font = table.font()
+        header_font.setPointSizeF(max(8.5, table_font.pointSizeF() - 0.5))
+        table.horizontalHeader().setFont(header_font)
         vertical_header = table.verticalHeader()
         vertical_header.setFont(table_font)
         original_row_height = vertical_header.defaultSectionSize()
@@ -208,6 +223,8 @@ class MainWindow(QMainWindow):
         for item_id, button in self._button_test_buttons.items():
             button.hide()
             button.clicked.connect(lambda _checked=False, key=item_id: self.run_button_test(key))
+        self.ui.quickTestTitle.hide()
+        self.ui.quickPanel.hide()
         self._prepare_empty_project_views()
         self.set_status_indicator_color("#FFFF00")
         for widget in (self.ui.lineEdit, self.ui.lineEdit_2, self.ui.rearAttenuationEdit):
@@ -218,6 +235,142 @@ class MainWindow(QMainWindow):
         self._restoring_settings = False
         self.shortcuts = MainWindowShortcuts(self, self._settings.get("shortcuts"), self._activate_shortcut)
         self._update_cell_shortcut_label()
+        self.table_controls = ResultTableControls(self)
+        self._fit_workspace_size(initial=True)
+        self.title_bar.prepare_native_window()
+
+    def _initialize_workspace_feedback(self):
+        self._status_state = "idle"
+        self._run_started_at = None
+        self._run_elapsed = 0.0
+        self.run_details = QLabel("等待开始")
+        set_role(self.run_details, "muted")
+        self.statusBar().addPermanentWidget(self.run_details)
+        self._run_clock = QTimer(self)
+        self._run_clock.setInterval(500)
+        self._run_clock.timeout.connect(self._update_run_details)
+        table = self.ui.tableWidget
+        self.result_delegate = ResultCellDelegate(table)
+        table.setItemDelegate(self.result_delegate)
+        self.results_empty = EmptyState(table.viewport(), "还没有测试结果", "填写 PN 管号后开始测试，结果会显示在这里。")
+        self._results_feedback_timer = QTimer(self)
+        self._results_feedback_timer.setSingleShot(True)
+        self._results_feedback_timer.timeout.connect(self._update_results_feedback)
+        self._summary_dirty = True
+        self._summary_cells = {}
+        self._summary_columns = defaultdict(Counter)
+        table.itemChanged.connect(self._track_result_change)
+        for signal in (table.model().rowsInserted, table.model().rowsRemoved, table.model().modelReset,
+                       table.model().columnsInserted, table.model().columnsRemoved):
+            signal.connect(self._invalidate_results_feedback)
+        self.ui.label_6.setToolTip("当前测试项；运行时自动定位到对应结果列。")
+        self.ui.statusPanel.setMaximumWidth(160)
+        self.ui.statusPanel.setMinimumWidth(108)
+        self.ui.resultsHint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.ui.resultsHeader.setStretch(self.ui.resultsHeader.indexOf(self.ui.resultsHint), 1)
+        self.ui.deviceGrid.setColumnStretch(1, 1)
+        self.ui.deviceGrid.setColumnStretch(2, 1)
+        self.ui.testControlGrid.setColumnStretch(1, 1)
+        self.ui.quickLayout.insertStretch(0, 1)
+        for index in range(4, 9):
+            getattr(self.ui, f"pushButton_{index}").setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.ui.lineEdit.setClearButtonEnabled(True)
+        self.ui.resultsHint.setToolTip("双击编辑结果；Shift+鼠标左键双击流程结果查看日志。")
+        self._schedule_results_feedback()
+
+    def _schedule_results_feedback(self, *_):
+        self._results_feedback_timer.start(0)
+
+    def _invalidate_results_feedback(self, *_):
+        self._summary_dirty = True
+        self._schedule_results_feedback()
+
+    def _track_result_change(self, cell):
+        if not self._summary_dirty:
+            key = (cell.row(), cell.column())
+            if key in self._summary_cells:
+                self._summary_columns[cell.column()][self._summary_cells.pop(key)] -= 1
+            if cell.text():
+                status = cell.data(RESULT_STATUS_ROLE)
+                self._summary_cells[key] = status
+                self._summary_columns[cell.column()][status] += 1
+        self._schedule_results_feedback()
+
+    def _update_results_feedback(self):
+        table = self.ui.tableWidget
+        columns = [column for column in range(table.columnCount()) if not table.isColumnHidden(column)]
+        if self._summary_dirty:
+            self._summary_cells.clear()
+            self._summary_columns.clear()
+            for row in range(table.rowCount()):
+                for column in range(table.columnCount()):
+                    cell = table.item(row, column)
+                    if cell is not None and cell.text():
+                        status = cell.data(RESULT_STATUS_ROLE)
+                        self._summary_cells[(row, column)] = status
+                        self._summary_columns[column][status] += 1
+            self._summary_dirty = False
+        totals = Counter()
+        for column in columns:
+            totals.update(self._summary_columns[column])
+        measured = sum(totals.values())
+        passed = totals[TestStatus.PASSED.value]
+        failed = totals[TestStatus.FAILED.value] + totals[TestStatus.ERROR.value]
+        visible_rows = sum(not table.isRowHidden(row) for row in range(table.rowCount()))
+        pn_summary = f"{table.rowCount()} 个 PN" + (f"（显示 {visible_rows}）" if visible_rows < table.rowCount() else "")
+        self.ui.resultsHint.setText(
+            f"{pn_summary} · {len(columns)} 个结果列 · {measured} 个读数 · 通过 {passed} · 未通过 {failed}"
+        )
+        self.ui.resultsHint.setToolTip(self.ui.resultsHint.text() + "\n统计包含隐藏行；双击编辑结果，Shift+鼠标左键双击流程结果查看日志。")
+        has_project = self.selection_service.has_project
+        no_selection = has_project and not columns
+        rows_hidden = bool(table.rowCount()) and not visible_rows and bool(columns)
+        self.results_empty.show_message(
+            table.rowCount() == 0 or not columns or rows_hidden,
+            "结果行已全部隐藏" if rows_hidden else "尚未选择测试项" if no_selection else "还没有测试结果" if has_project else "选择项目，开始测试",
+            "点击表格下方的“显示所有行”按钮，重新显示全部 PN。" if rows_hidden else
+            "点击“选择参数”添加选测项；独立测试通过下方按钮执行。" if no_selection else
+            "填写 PN 管号后点击“开始测试”；独立测试通过下方按钮执行。" if has_project else
+            "从“文件”导入项目配置，或从“选择配置”切换已有项目。",
+        )
+
+    def _update_run_details(self):
+        if self._run_started_at is not None and self._status_state in {"running", "stopping"}:
+            self._run_elapsed = time.monotonic() - self._run_started_at
+        seconds = int(self._run_elapsed)
+        elapsed = f"{seconds // 60:02}:{seconds % 60:02}"
+        if self._status_state in {"idle", "ready"}:
+            self.run_details.setText("输入 PN 后开始测试")
+        elif self._status_state in {"running", "stopping"}:
+            total = len(self._sequence_items)
+            detail = (f"PN {self._active_pn} · 第 {min(self._next_test_index + 1, total)}/{total} 项"
+                      if self._button_test_item is None and total else "独立测试")
+            self.run_details.setText(f"{detail} · 耗时 {elapsed}")
+        else:
+            self.run_details.setText(f"耗时 {elapsed}")
+
+    def _fit_workspace_size(self, *, initial=False):
+        """按控件实际尺寸约束窗口，测试按钮不依赖隐藏的侧栏滚动区域。"""
+        self.ensurePolished()
+        self.ui.workspaceLayout.activate()
+        content = self.ui.workspaceLayout.minimumSize()
+        minimum = QSize(
+            max(1000, content.width()),
+            max(560, content.height() + self.title_bar.height() + self.statusBar().sizeHint().height()),
+        )
+        self.setMinimumSize(minimum)
+        if initial:
+            available = self.screen().availableGeometry().size() - QSize(32, 48)
+            preferred = QSize(1120, 740).boundedTo(available).expandedTo(minimum)
+            self.resize(preferred)
+
+    def nativeEvent(self, event_type, message):
+        title_bar = getattr(self, "title_bar", None)
+        if title_bar is not None:
+            handled = title_bar.native_event(event_type, message)
+            if handled is not None:
+                return handled
+        return super().nativeEvent(event_type, message)
 
     def _activate_shortcut(self, key: str) -> None:
         if (self._close_requested or QApplication.activeModalWidget() is not None
@@ -258,7 +411,7 @@ class MainWindow(QMainWindow):
         self._update_cell_shortcut_label()
 
     def _update_cell_shortcut_label(self) -> None:
-        key = QKeySequence(self.shortcuts.bindings["test_selected_cell"]).toString()
+        key = QKeySequence(self.shortcuts.bindings["test_selected_cell"]).toString().replace("Return", "Enter")
         self.ui.actionTestSelectedCell.setText("测试选中单元格" + (f"\t{key}" if key else ""))
 
     def _restore_settings(self) -> None:
@@ -403,9 +556,35 @@ class MainWindow(QMainWindow):
     def slot2(self) -> None:
         self.open_select_window()
 
-    def set_status_indicator_color(self, color: str, text: str = "●") -> None:
+    def set_status_indicator_color(self, color: str, text: str = "●", *, state=None) -> None:
         self.ui.label_3.setText(text)
-        self.ui.label_3.setStyleSheet(f"color: {color};")
+        self.ui.label_3.setStyleSheet(f"color: {color}; font-size: 18px;")
+        if state is None:
+            state = ("running" if self._execution_active else "idle") if color.upper() == "#FFFF00" else (
+                "completed" if color.upper() in {"#00AA00", "#008000"} else "failed")
+        presentations = {
+            "idle": ("待机", "#64748b", "idle"), "ready": ("就绪", "#147d57", "ready"),
+            "running": ("运行中", "#1d4ed8", "running"), "stopping": ("正在停止", "#a56b12", "idle"),
+            "completed": ("已完成", "#147d57", "ready"), "failed": ("未通过 / 报错", "#b42332", "error"),
+            "stopped": ("已停止", "#a56b12", "idle"),
+        }
+        if state == "running" and self._status_state not in {"running", "stopping"}:
+            self._run_started_at, self._run_elapsed = time.monotonic(), 0.0
+            self._run_clock.start()
+        elif state not in {"running", "stopping"}:
+            if self._status_state in {"running", "stopping"} and self._run_started_at is not None:
+                self._run_elapsed = time.monotonic() - self._run_started_at
+            self._run_clock.stop()
+            self.result_delegate.set_active()
+        self._status_state = state
+        if state in {"idle", "ready"}:
+            self._run_elapsed = 0.0
+        label, foreground, tone = presentations[state]
+        self.ui.statusText.setText(label)
+        self.ui.statusText.setStyleSheet(f"color: {foreground};")
+        self.ui.statusPanel.setProperty("statusTone", tone)
+        set_role(self.ui.statusPanel, "toolbar")
+        self._update_run_details()
 
     def import_yaml_config(self) -> None:
         """将外部项目合并到固定配置文件，不改动导入源文件。"""
@@ -674,12 +853,12 @@ class MainWindow(QMainWindow):
         self.ui.getCurve.setEnabled(bool(self._table_columns))
         self.ui.actionTestSelectedCell.setEnabled(True)
         self.refresh_selection_views()
-        self.setWindowTitle(f"AutoTesting - {config.project.name}")
+        self.setWindowTitle(config.project.name)
         if source_path is not None:
             self.statusBar().showMessage(
                 f"当前配置: {config.project.name}；来源: {source_path}"
             )
-        self.set_status_indicator_color("#00AA00")
+        self.set_status_indicator_color("#00AA00", state="ready")
         self._save_settings()
 
     def refresh_selection_views(self) -> None:
@@ -710,6 +889,7 @@ class MainWindow(QMainWindow):
         if isinstance(selection_window, TestSelectionWindow):
             selection_window.refresh()
         self._update_current_test_label()
+        self._schedule_results_feedback()
         self._save_settings()
 
     def _refresh_button_tests(self) -> None:
@@ -721,6 +901,9 @@ class MainWindow(QMainWindow):
             button.setText(item.name if item else item_id)
             button.setToolTip(f"{item_id}：独立执行；采集曲线后自动显示，可从“窗口 → 最近按钮结果...”重新查看" if item else "")
             button.setEnabled(item is not None and not self._execution_active and not self._close_requested)
+        self.ui.quickTestTitle.setVisible(bool(self._button_test_items))
+        self.ui.quickPanel.setVisible(True)
+        QTimer.singleShot(0, self._fit_workspace_size)
 
     def run_button_test(self, item_id: str) -> None:
         """独立执行按钮测试，不读取 PN 或改变常规测试进度及表格。"""
@@ -1013,6 +1196,8 @@ class MainWindow(QMainWindow):
 
     def _initialize_full_project_table(self) -> None:
         """只在导入项目时重建完整列；后续选择只隐藏列，不删除数据。"""
+        if hasattr(self, "table_controls"):
+            self.table_controls.reset_project()
         table = self.ui.tableWidget
         all_items = self.selection_service.all_items()
         table.setRowCount(0)
@@ -1184,6 +1369,9 @@ class MainWindow(QMainWindow):
         for row in range(table.rowCount()):
             header = table.verticalHeaderItem(row)
             if header is not None and header.text() == pn:
+                if table.isRowHidden(row):
+                    table.setRowHidden(row, False)
+                    self._schedule_results_feedback()
                 return row
         row = table.rowCount()
         table.insertRow(row)
@@ -1367,6 +1555,7 @@ class MainWindow(QMainWindow):
         if not self._execution_active:
             return
         self._cancel_requested = True
+        self.set_status_indicator_color("#FFFF00", state="stopping")
         self.test_execution_service.request_cancel()
         self.ui.pushButton_11.setEnabled(False)
         self.statusBar().showMessage("正在停止测试，等待当前仪器操作返回并关闭输出…")
@@ -1398,7 +1587,7 @@ class MainWindow(QMainWindow):
         self._execution_active = False
         self._active_workflow_run_id = None
         self._set_execution_controls_enabled(not self._close_requested)
-        self.set_status_indicator_color(color)
+        self.set_status_indicator_color(color, state="stopped" if self._cancel_requested else None)
         self.statusBar().showMessage(message)
         self._maybe_shutdown()
 
@@ -1575,18 +1764,22 @@ class MainWindow(QMainWindow):
         cell = QTableWidgetItem(format(float(value), ".6g"))
         cell.setData(RESULT_VALUE_ROLE, float(value))
         cell.setData(RESULT_UNIT_ROLE, unit)
-        cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        cell.setData(RESULT_STATUS_ROLE, self._status_from_passed(passed).value)
+        cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         cell.setToolTip(f"{message}\n单位：{unit}".strip())
         if passed is True:
             cell.setForeground(QColor("#008000"))
         elif passed is False:
             cell.setForeground(QColor("#CC0000"))
+            cell.setBackground(QColor("#fff0f1"))
         self.ui.tableWidget.setItem(row, column, cell)
 
     def _set_error_cell(self, row: int, column: int, message: str) -> None:
         cell = QTableWidgetItem("错误")
         cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         cell.setForeground(QColor("#CC0000"))
+        cell.setBackground(QColor("#fff0f1"))
+        cell.setData(RESULT_STATUS_ROLE, TestStatus.ERROR.value)
         cell.setToolTip(message)
         self.ui.tableWidget.setItem(row, column, cell)
 
@@ -1595,7 +1788,9 @@ class MainWindow(QMainWindow):
         if index >= 0:
             self.ui.comboBox.setCurrentIndex(index)
         self.ui.label_6.setText(self.selection_service.display_label(item))
+        self.ui.label_6.setToolTip(self.selection_service.display_label(item))
         columns = self._project_columns_by_id.get(item.item_id, [])
+        self.result_delegate.set_active(row, columns)
         if columns:
             self.ui.tableWidget.setCurrentCell(row, columns[0])
             current_cell = self.ui.tableWidget.item(row, columns[0])
@@ -1660,7 +1855,8 @@ class MainWindow(QMainWindow):
                 cell = QTableWidgetItem(stored_cell.display_text)
                 cell.setData(RESULT_VALUE_ROLE, stored_cell.numeric_value)
                 cell.setData(RESULT_UNIT_ROLE, stored_cell.unit)
-                cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                cell.setData(RESULT_STATUS_ROLE, stored_cell.status)
+                cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 cell.setToolTip(
                     f"{stored_cell.message}\n单位：{stored_cell.unit}".strip()
                 )
@@ -1671,6 +1867,7 @@ class MainWindow(QMainWindow):
                     TestStatus.ERROR.value,
                 }:
                     cell.setForeground(QColor("#CC0000"))
+                    cell.setBackground(QColor("#fff0f1"))
                 self.ui.tableWidget.setItem(row, column, cell)
 
     @staticmethod
@@ -1686,6 +1883,8 @@ class MainWindow(QMainWindow):
         return f"{config.project.name}\x1f{config.project.version}"
 
     def _set_execution_controls_enabled(self, enabled: bool) -> None:
+        if hasattr(self, "table_controls"):
+            self.table_controls.execution_changed()
         self.serial_controller.set_enabled(enabled)
         for item_id, button in self._button_test_buttons.items():
             button.setEnabled(enabled and item_id in self._button_test_items)
@@ -1814,6 +2013,8 @@ class MainWindow(QMainWindow):
         for widget in list(self.child_windows.values()):
             widget.close()
         super().closeEvent(event)
+        if event.isAccepted():
+            self.closed.emit()
 
     @Slot()
     def _maybe_shutdown(self) -> None:

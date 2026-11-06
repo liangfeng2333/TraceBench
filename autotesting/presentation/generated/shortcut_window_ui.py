@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'shortcut_window.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.11.1
+## Created by: Qt User Interface Compiler version 6.10.3
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -24,12 +24,16 @@ class Ui_ShortcutWindow(object):
         if not ShortcutWindow.objectName():
             ShortcutWindow.setObjectName(u"ShortcutWindow")
         ShortcutWindow.resize(350, 640)
-        ShortcutWindow.setMinimumSize(QSize(350, 400))
+        ShortcutWindow.setProperty(u"windowSurface", True)
+        ShortcutWindow.setMinimumSize(QSize(400, 460))
         self.root_layout = QVBoxLayout(ShortcutWindow)
+        self.root_layout.setSpacing(10)
         self.root_layout.setObjectName(u"root_layout")
+        self.root_layout.setContentsMargins(16, 16, 16, 16)
         self.help_label = QLabel(ShortcutWindow)
         self.help_label.setObjectName(u"help_label")
         self.help_label.setWordWrap(True)
+        self.help_label.setProperty(u"uiRole", u"hint")
 
         self.root_layout.addWidget(self.help_label)
 
@@ -51,6 +55,7 @@ class Ui_ShortcutWindow(object):
         self.feedback_label = QLabel(ShortcutWindow)
         self.feedback_label.setObjectName(u"feedback_label")
         self.feedback_label.setWordWrap(True)
+        self.feedback_label.setProperty(u"uiRole", u"muted")
 
         self.root_layout.addWidget(self.feedback_label)
 
@@ -58,6 +63,7 @@ class Ui_ShortcutWindow(object):
         self.buttons_layout.setObjectName(u"buttons_layout")
         self.reset_button = QPushButton(ShortcutWindow)
         self.reset_button.setObjectName(u"reset_button")
+        self.reset_button.setAutoDefault(False)
 
         self.buttons_layout.addWidget(self.reset_button)
 
@@ -67,11 +73,14 @@ class Ui_ShortcutWindow(object):
 
         self.apply_button = QPushButton(ShortcutWindow)
         self.apply_button.setObjectName(u"apply_button")
+        self.apply_button.setProperty(u"uiRole", u"primary")
+        self.apply_button.setAutoDefault(False)
 
         self.buttons_layout.addWidget(self.apply_button)
 
         self.close_button = QPushButton(ShortcutWindow)
         self.close_button.setObjectName(u"close_button")
+        self.close_button.setAutoDefault(False)
 
         self.buttons_layout.addWidget(self.close_button)
 

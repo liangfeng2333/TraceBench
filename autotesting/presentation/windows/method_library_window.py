@@ -9,6 +9,8 @@ from PySide6.QtWidgets import (
 )
 
 from autotesting.domain.models import ConfigurationError
+from autotesting.presentation.theme import set_role
+from autotesting.presentation.windows.feedback_widgets import EmptyState
 
 
 class MethodLibraryDialog(QDialog):
@@ -19,18 +21,24 @@ class MethodLibraryDialog(QDialog):
         self.resize(720, 420)
         self._exchange_directory = Path.home()
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(10)
         description = QLabel("这里管理可复用的自定义方法，导入和删除立即生效。导出包含方法的全部版本。\n"
                              "项目配置在主窗口导入导出；已有项目保留流程快照，不随方法库变化。")
         description.setWordWrap(True)
+        set_role(description, "hint")
         layout.addWidget(description)
         path_label = QLabel(f"方法库：{self.method_library.path}")
         path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         path_label.setWordWrap(True)
+        set_role(path_label, "muted")
         layout.addWidget(path_label)
         self.method_list = QListWidget(self)
+        self.empty_state = EmptyState(self.method_list.viewport(), "暂无自定义方法", "导入方法文件，或在流程编辑器中将方法保存到方法库。")
         layout.addWidget(self.method_list)
         actions = QHBoxLayout()
         self.import_button = QPushButton("导入方法…", self)
+        set_role(self.import_button, "primary")
         self.import_button.clicked.connect(self.import_methods)
         actions.addWidget(self.import_button)
         self.export_button = QPushButton("导出所选方法…", self)
@@ -40,6 +48,7 @@ class MethodLibraryDialog(QDialog):
         self.export_all_button.clicked.connect(lambda: self.export_methods(all_methods=True))
         actions.addWidget(self.export_all_button)
         self.delete_button = QPushButton("删除所选方法…", self)
+        set_role(self.delete_button, "danger")
         self.delete_button.clicked.connect(self.delete_method)
         self.method_list.currentItemChanged.connect(
             lambda current, _previous: self._update_actions())
@@ -73,6 +82,7 @@ class MethodLibraryDialog(QDialog):
         if self.method_list.count():
             self.method_list.setCurrentRow(0)
         self._update_actions()
+        self.empty_state.show_message(self.method_list.count() == 0)
 
     def _update_actions(self):
         selected = self.method_list.currentItem() is not None

@@ -12,6 +12,10 @@ class AttachedToolWindow(QWidget):
 
     def __init__(self, parent: QWidget):
         super().__init__(parent, Qt.WindowType.Tool)
+        # 关闭统一使用窗口内容中的按钮，避免 Windows 工具标题栏的红色小叉。
+        self.setWindowFlags(
+            Qt.WindowType.Tool | Qt.WindowType.CustomizeWindowHint | Qt.WindowType.WindowTitleHint
+        )
         self._requested_visible = False
         self._positioning = False
         self._attached_side = None

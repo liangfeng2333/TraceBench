@@ -24,12 +24,16 @@ class Ui_SerialTerminalWindow(object):
         if not SerialTerminalWindow.objectName():
             SerialTerminalWindow.setObjectName(u"SerialTerminalWindow")
         SerialTerminalWindow.resize(380, 620)
-        SerialTerminalWindow.setMinimumSize(QSize(320, 360))
+        SerialTerminalWindow.setProperty(u"windowSurface", True)
+        SerialTerminalWindow.setMinimumSize(QSize(380, 400))
         self.root_layout = QVBoxLayout(SerialTerminalWindow)
+        self.root_layout.setSpacing(10)
         self.root_layout.setObjectName(u"root_layout")
+        self.root_layout.setContentsMargins(16, 16, 16, 16)
         self.connection_label = QLabel(SerialTerminalWindow)
         self.connection_label.setObjectName(u"connection_label")
         self.connection_label.setWordWrap(True)
+        self.connection_label.setProperty(u"uiRole", u"hint")
 
         self.root_layout.addWidget(self.connection_label)
 
@@ -37,6 +41,7 @@ class Ui_SerialTerminalWindow(object):
         self.display_layout.setObjectName(u"display_layout")
         self.display_label = QLabel(SerialTerminalWindow)
         self.display_label.setObjectName(u"display_label")
+        self.display_label.setProperty(u"uiRole", u"muted")
 
         self.display_layout.addWidget(self.display_label)
 
@@ -53,6 +58,7 @@ class Ui_SerialTerminalWindow(object):
 
         self.clear_button = QPushButton(SerialTerminalWindow)
         self.clear_button.setObjectName(u"clear_button")
+        self.clear_button.setAutoDefault(False)
 
         self.display_layout.addWidget(self.clear_button)
 
@@ -70,6 +76,7 @@ class Ui_SerialTerminalWindow(object):
         self.options_layout.setObjectName(u"options_layout")
         self.send_label = QLabel(SerialTerminalWindow)
         self.send_label.setObjectName(u"send_label")
+        self.send_label.setProperty(u"uiRole", u"muted")
 
         self.options_layout.addWidget(self.send_label)
 
@@ -103,6 +110,8 @@ class Ui_SerialTerminalWindow(object):
         self.send_button = QPushButton(SerialTerminalWindow)
         self.send_button.setObjectName(u"send_button")
         self.send_button.setEnabled(False)
+        self.send_button.setProperty(u"uiRole", u"primary")
+        self.send_button.setAutoDefault(False)
 
         self.send_layout.addWidget(self.send_button)
 
@@ -110,11 +119,24 @@ class Ui_SerialTerminalWindow(object):
 
         self.root_layout.addLayout(self.send_layout)
 
+        self.footer_layout = QHBoxLayout()
+        self.footer_layout.setObjectName(u"footer_layout")
         self.feedback_label = QLabel(SerialTerminalWindow)
         self.feedback_label.setObjectName(u"feedback_label")
         self.feedback_label.setWordWrap(True)
+        self.feedback_label.setProperty(u"uiRole", u"muted")
 
-        self.root_layout.addWidget(self.feedback_label)
+        self.footer_layout.addWidget(self.feedback_label)
+
+        self.close_button = QPushButton(SerialTerminalWindow)
+        self.close_button.setObjectName(u"close_button")
+        self.close_button.setAutoDefault(False)
+
+        self.footer_layout.addWidget(self.close_button)
+
+        self.footer_layout.setStretch(0, 1)
+
+        self.root_layout.addLayout(self.footer_layout)
 
         self.root_layout.setStretch(2, 1)
         QWidget.setTabOrder(self.input_edit, self.send_button)
@@ -150,5 +172,6 @@ class Ui_SerialTerminalWindow(object):
         self.input_edit.setPlaceholderText(QCoreApplication.translate("SerialTerminalWindow", u"\u4f8b\u5982 AA 03 01 EE\uff0c\u6309 Enter \u53d1\u9001", None))
         self.send_button.setText(QCoreApplication.translate("SerialTerminalWindow", u"\u53d1\u9001", None))
         self.feedback_label.setText(QCoreApplication.translate("SerialTerminalWindow", u"\u8bf7\u5148\u5728\u4e3b\u7a97\u53e3\u6253\u5f00\u4e32\u53e3", None))
+        self.close_button.setText(QCoreApplication.translate("SerialTerminalWindow", u"\u5173\u95ed", None))
     # retranslateUi
 

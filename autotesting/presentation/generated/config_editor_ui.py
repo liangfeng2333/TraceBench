@@ -26,10 +26,13 @@ class Ui_ConfigEditorDialog(object):
     def setupUi(self, ConfigEditorDialog):
         if not ConfigEditorDialog.objectName():
             ConfigEditorDialog.setObjectName(u"ConfigEditorDialog")
-        ConfigEditorDialog.resize(1000, 680)
-        ConfigEditorDialog.setMinimumSize(QSize(760, 500))
+        ConfigEditorDialog.resize(1160, 820)
+        ConfigEditorDialog.setProperty(u"windowSurface", True)
+        ConfigEditorDialog.setMinimumSize(QSize(960, 720))
         self.rootLayout = QVBoxLayout(ConfigEditorDialog)
+        self.rootLayout.setSpacing(10)
         self.rootLayout.setObjectName(u"rootLayout")
+        self.rootLayout.setContentsMargins(16, 16, 16, 16)
         self.projectGroup = QGroupBox(ConfigEditorDialog)
         self.projectGroup.setObjectName(u"projectGroup")
         sizePolicy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
@@ -37,37 +40,38 @@ class Ui_ConfigEditorDialog(object):
         sizePolicy.setVerticalStretch(0)
         sizePolicy.setHeightForWidth(self.projectGroup.sizePolicy().hasHeightForWidth())
         self.projectGroup.setSizePolicy(sizePolicy)
-        self.projectForm = QFormLayout(self.projectGroup)
+        self.projectForm = QGridLayout(self.projectGroup)
         self.projectForm.setObjectName(u"projectForm")
         self.projectNameLabel = QLabel(self.projectGroup)
         self.projectNameLabel.setObjectName(u"projectNameLabel")
 
-        self.projectForm.setWidget(0, QFormLayout.ItemRole.LabelRole, self.projectNameLabel)
+        self.projectForm.addWidget(self.projectNameLabel, 0, 0, 1, 1)
 
         self.projectNameEdit = QLineEdit(self.projectGroup)
         self.projectNameEdit.setObjectName(u"projectNameEdit")
 
-        self.projectForm.setWidget(0, QFormLayout.ItemRole.FieldRole, self.projectNameEdit)
+        self.projectForm.addWidget(self.projectNameEdit, 0, 1, 1, 1)
 
         self.versionLabel = QLabel(self.projectGroup)
         self.versionLabel.setObjectName(u"versionLabel")
 
-        self.projectForm.setWidget(1, QFormLayout.ItemRole.LabelRole, self.versionLabel)
+        self.projectForm.addWidget(self.versionLabel, 0, 2, 1, 1)
 
         self.versionEdit = QLineEdit(self.projectGroup)
         self.versionEdit.setObjectName(u"versionEdit")
+        self.versionEdit.setMaximumSize(QSize(160, 16777215))
 
-        self.projectForm.setWidget(1, QFormLayout.ItemRole.FieldRole, self.versionEdit)
+        self.projectForm.addWidget(self.versionEdit, 0, 3, 1, 1)
 
         self.descriptionLabel = QLabel(self.projectGroup)
         self.descriptionLabel.setObjectName(u"descriptionLabel")
 
-        self.projectForm.setWidget(2, QFormLayout.ItemRole.LabelRole, self.descriptionLabel)
+        self.projectForm.addWidget(self.descriptionLabel, 1, 0, 1, 1)
 
         self.descriptionEdit = QLineEdit(self.projectGroup)
         self.descriptionEdit.setObjectName(u"descriptionEdit")
 
-        self.projectForm.setWidget(2, QFormLayout.ItemRole.FieldRole, self.descriptionEdit)
+        self.projectForm.addWidget(self.descriptionEdit, 1, 1, 1, 3)
 
 
         self.rootLayout.addWidget(self.projectGroup)
@@ -82,6 +86,7 @@ class Ui_ConfigEditorDialog(object):
         self.itemsLayout.setContentsMargins(0, 0, 0, 0)
         self.itemsLabel = QLabel(self.itemsPane)
         self.itemsLabel.setObjectName(u"itemsLabel")
+        self.itemsLabel.setProperty(u"uiRole", u"section")
 
         self.itemsLayout.addWidget(self.itemsLabel)
 
@@ -94,26 +99,32 @@ class Ui_ConfigEditorDialog(object):
         self.itemButtonsLayout.setObjectName(u"itemButtonsLayout")
         self.addItemButton = QPushButton(self.itemsPane)
         self.addItemButton.setObjectName(u"addItemButton")
+        self.addItemButton.setAutoDefault(False)
 
         self.itemButtonsLayout.addWidget(self.addItemButton, 0, 0, 1, 1)
 
         self.copyItemButton = QPushButton(self.itemsPane)
         self.copyItemButton.setObjectName(u"copyItemButton")
+        self.copyItemButton.setAutoDefault(False)
 
         self.itemButtonsLayout.addWidget(self.copyItemButton, 0, 1, 1, 1)
 
         self.deleteItemButton = QPushButton(self.itemsPane)
         self.deleteItemButton.setObjectName(u"deleteItemButton")
+        self.deleteItemButton.setProperty(u"uiRole", u"danger")
+        self.deleteItemButton.setAutoDefault(False)
 
         self.itemButtonsLayout.addWidget(self.deleteItemButton, 0, 2, 1, 1)
 
         self.moveUpButton = QPushButton(self.itemsPane)
         self.moveUpButton.setObjectName(u"moveUpButton")
+        self.moveUpButton.setAutoDefault(False)
 
         self.itemButtonsLayout.addWidget(self.moveUpButton, 1, 0, 1, 1)
 
         self.moveDownButton = QPushButton(self.itemsPane)
         self.moveDownButton.setObjectName(u"moveDownButton")
+        self.moveDownButton.setAutoDefault(False)
 
         self.itemButtonsLayout.addWidget(self.moveDownButton, 1, 1, 1, 1)
 
@@ -170,6 +181,7 @@ class Ui_ConfigEditorDialog(object):
         sizePolicy1.setVerticalStretch(0)
         sizePolicy1.setHeightForWidth(self.editWorkflowButton.sizePolicy().hasHeightForWidth())
         self.editWorkflowButton.setSizePolicy(sizePolicy1)
+        self.editWorkflowButton.setAutoDefault(False)
 
         self.stepControlsLayout.addWidget(self.editWorkflowButton)
 
@@ -190,6 +202,13 @@ class Ui_ConfigEditorDialog(object):
 
         self.itemOptionsLayout.addWidget(self.pauseOnFailureCheckBox)
 
+        self.itemOptionsSpacer = QSpacerItem(40, 20, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.itemOptionsLayout.addItem(self.itemOptionsSpacer)
+
+
+        self.itemForm.setLayout(3, QFormLayout.ItemRole.FieldRole, self.itemOptionsLayout)
+
         self.powerOnLayout = QHBoxLayout()
         self.powerOnLayout.setSpacing(4)
         self.powerOnLayout.setObjectName(u"powerOnLayout")
@@ -200,6 +219,7 @@ class Ui_ConfigEditorDialog(object):
 
         self.powerOnChannelCombo = QComboBox(self.itemGroup)
         self.powerOnChannelCombo.setObjectName(u"powerOnChannelCombo")
+        self.powerOnChannelCombo.setMaximumSize(QSize(90, 16777215))
 
         self.powerOnLayout.addWidget(self.powerOnChannelCombo)
 
@@ -217,8 +237,12 @@ class Ui_ConfigEditorDialog(object):
 
         self.powerOnLayout.addWidget(self.powerOnCurrentEdit)
 
+        self.powerOnEndSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
-        self.itemOptionsLayout.addLayout(self.powerOnLayout)
+        self.powerOnLayout.addItem(self.powerOnEndSpacer)
+
+
+        self.itemForm.setLayout(4, QFormLayout.ItemRole.FieldRole, self.powerOnLayout)
 
         self.powerOffLayout = QHBoxLayout()
         self.powerOffLayout.setSpacing(4)
@@ -230,24 +254,23 @@ class Ui_ConfigEditorDialog(object):
 
         self.powerOffChannelCombo = QComboBox(self.itemGroup)
         self.powerOffChannelCombo.setObjectName(u"powerOffChannelCombo")
+        self.powerOffChannelCombo.setMaximumSize(QSize(90, 16777215))
 
         self.powerOffLayout.addWidget(self.powerOffChannelCombo)
 
+        self.powerOffEndSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
-        self.itemOptionsLayout.addLayout(self.powerOffLayout)
-
-        self.itemOptionsSpacer = QSpacerItem(40, 20, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-
-        self.itemOptionsLayout.addItem(self.itemOptionsSpacer)
+        self.powerOffLayout.addItem(self.powerOffEndSpacer)
 
 
-        self.itemForm.setLayout(3, QFormLayout.ItemRole.FieldRole, self.itemOptionsLayout)
+        self.itemForm.setLayout(5, QFormLayout.ItemRole.FieldRole, self.powerOffLayout)
 
 
         self.detailsLayout.addWidget(self.itemGroup)
 
         self.parametersLabel = QLabel(self.detailsPane)
         self.parametersLabel.setObjectName(u"parametersLabel")
+        self.parametersLabel.setProperty(u"uiRole", u"section")
 
         self.detailsLayout.addWidget(self.parametersLabel)
 
@@ -270,11 +293,14 @@ class Ui_ConfigEditorDialog(object):
         self.parameterButtonsLayout.setObjectName(u"parameterButtonsLayout")
         self.addParameterButton = QPushButton(self.detailsPane)
         self.addParameterButton.setObjectName(u"addParameterButton")
+        self.addParameterButton.setAutoDefault(False)
 
         self.parameterButtonsLayout.addWidget(self.addParameterButton)
 
         self.deleteParameterButton = QPushButton(self.detailsPane)
         self.deleteParameterButton.setObjectName(u"deleteParameterButton")
+        self.deleteParameterButton.setProperty(u"uiRole", u"danger")
+        self.deleteParameterButton.setAutoDefault(False)
 
         self.parameterButtonsLayout.addWidget(self.deleteParameterButton)
 
@@ -288,6 +314,7 @@ class Ui_ConfigEditorDialog(object):
         self.parameterHint = QLabel(self.detailsPane)
         self.parameterHint.setObjectName(u"parameterHint")
         self.parameterHint.setWordWrap(True)
+        self.parameterHint.setProperty(u"uiRole", u"muted")
 
         self.detailsLayout.addWidget(self.parameterHint)
 
@@ -300,6 +327,8 @@ class Ui_ConfigEditorDialog(object):
         self.pathLabel = QLabel(ConfigEditorDialog)
         self.pathLabel.setObjectName(u"pathLabel")
         self.pathLabel.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.pathLabel.setProperty(u"uiRole", u"muted")
+        self.pathLabel.setWordWrap(False)
 
         self.footerLayout.addWidget(self.pathLabel)
 
@@ -309,11 +338,13 @@ class Ui_ConfigEditorDialog(object):
 
         self.cancelButton = QPushButton(ConfigEditorDialog)
         self.cancelButton.setObjectName(u"cancelButton")
+        self.cancelButton.setAutoDefault(False)
 
         self.footerLayout.addWidget(self.cancelButton)
 
         self.saveButton = QPushButton(ConfigEditorDialog)
         self.saveButton.setObjectName(u"saveButton")
+        self.saveButton.setProperty(u"uiRole", u"primary")
 
         self.footerLayout.addWidget(self.saveButton)
 

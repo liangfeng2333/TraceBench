@@ -27,6 +27,8 @@ from autotesting.application.rf_test_steps import POWER_STATISTICS
 from autotesting.application.workflow_schema import empty_workflow
 from autotesting.application.workflow_inputs import parse_input_form
 from autotesting.presentation.windows.workflow_editor_window import WorkflowEditorDialog
+from autotesting.presentation.theme import set_role
+from autotesting.presentation.windows.feedback_widgets import DraftIndicator, EmptyState
 from autotesting.presentation.windows.method_library_window import MethodLibraryDialog
 from autotesting.presentation.windows.workflow_inputs_widget import WorkflowInputsWidget
 from autotesting.presentation.windows.combo_wheel_guard import ComboWheelGuard, ScrollSafeComboBox
@@ -187,7 +189,7 @@ class ConfigEditorDialog(QDialog):
             combo = getattr(self.ui, f"{prefix}ChannelCombo")
             for channel in range(1, 4):
                 combo.addItem(f"CH{channel}", channel)
-        self.ui.pathLabel.setText(str(source_path))
+        self.ui.pathLabel.setText("配置文件：" + str(source_path).replace("\\", "/").rsplit("/", 1)[-1])
         self.ui.pathLabel.setToolTip(str(source_path))
         self.ui.projectNameEdit.setText(config.project.name)
         self.ui.versionEdit.setText(config.project.version)
@@ -198,6 +200,7 @@ class ConfigEditorDialog(QDialog):
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.ui.parameterTable.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        set_role(self.manage_methods_button, "accent")
         self.ui.parameterTable.setEditTriggers(
             QAbstractItemView.EditTrigger.DoubleClicked
             | QAbstractItemView.EditTrigger.EditKeyPressed
@@ -243,6 +246,17 @@ class ConfigEditorDialog(QDialog):
         else:
             self._show_form(None)
         self._update_list_actions()
+        self.draft_indicator = DraftIndicator(self)
+        self.ui.rootLayout.insertWidget(0, self.draft_indicator)
+        self.validation_feedback = QLabel()
+        self.validation_feedback.setWordWrap(True)
+        set_role(self.validation_feedback, "error")
+        self.validation_feedback.hide()
+        self.ui.rootLayout.insertWidget(self.ui.rootLayout.count() - 1, self.validation_feedback)
+        self.items_empty = EmptyState(self.ui.itemList.viewport(), "暂无测试项", "点击“新增”创建测试项，再配置方法和参数。")
+        self.ui.itemList.model().rowsInserted.connect(lambda *_: self.items_empty.show_message(self.ui.itemList.count() == 0))
+        self.ui.itemList.model().rowsRemoved.connect(lambda *_: self.items_empty.show_message(self.ui.itemList.count() == 0))
+        self.items_empty.show_message(self.ui.itemList.count() == 0)
 
     def _insert_list_item(self, item_id: str, row: Optional[int] = None) -> QListWidgetItem:
         label = self._forms[item_id]["name"]
@@ -308,6 +322,8 @@ class ConfigEditorDialog(QDialog):
 
     def _show_form(self, item_id: Optional[str]) -> None:
         self._loading = True
+        current = self._forms.get(item_id) if item_id else None
+        self.ui.itemGroup.setTitle(f"测试项 · {current['name']}" if current else "测试项 · 选择或新增")
         enabled = item_id is not None
         self.ui.itemGroup.setEnabled(enabled)
         self.ui.parameterTable.setEnabled(enabled)
@@ -391,6 +407,8 @@ class ConfigEditorDialog(QDialog):
         }
 
     def _remember_item_edit(self, label, state):
+        if hasattr(self, "draft_indicator"):
+            self.draft_indicator.mark()
         state['clipboard_after'] = self._item_clipboard
         self._undo_history.record(label, state)
         self._update_list_actions()
@@ -1013,6 +1031,8 @@ class ConfigEditorDialog(QDialog):
         try:
             self._on_save(self.build_config())
         except Exception as exc:
+            self.validation_feedback.setText("配置未保存：" + str(exc))
+            self.validation_feedback.show()
             QMessageBox.warning(self, "配置未保存", str(exc))
             return
         self.accept()

@@ -8,13 +8,54 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from autotesting.domain.test_data import StoredTestCell, TestAttemptTrace
+from autotesting.domain.test_data import StoredTestCell, StoredTestRow, TestAttemptTrace
 from autotesting.infrastructure.sqlite_test_data_repository import (
     SqliteTestDataRepository, TestDataPersistenceError,
 )
 
 
 class SqliteTestDataRepositoryTest(unittest.TestCase):
+    def test_table_edits_keep_history_other_projects_and_restore_row_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repository = SqliteTestDataRepository(Path(directory) / "results.sqlite3")
+            cell = StoredTestCell("gain", "gain", "1.23457", 1.23456789, "dB", "passed", "准确值")
+            for pn in ("A", "B", "C"):
+                repository.save_cells("project", pn, [cell])
+            repository.save_cells("other", "A", [cell])
+            history = repository.load_attempts("project")
+            original = repository.load_rows("project")
+            repository.replace_current_rows("project", [StoredTestRow("C", (cell,)), StoredTestRow("B")])
+            self.assertEqual(["C", "B"], [row.pn for row in repository.load_rows("project")])
+            self.assertEqual(history, repository.load_attempts("project"))
+            self.assertEqual(1, len(repository.load_rows("other")))
+            repository.replace_current_rows("project", original)
+            self.assertEqual(original, repository.load_rows("project"))
+            repository.replace_current_rows("project", [])
+            self.assertEqual((), repository.load_rows("project"))
+            self.assertEqual(history, repository.load_attempts("project"))
+            repository.ensure_row("project", "C")
+            repository.ensure_row("project", "A")
+            self.assertEqual([StoredTestRow("C"), StoredTestRow("A")], list(repository.load_rows("project")))
+
+    def test_failed_table_replacement_rolls_back_and_old_schema_is_migrated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "results.sqlite3"
+            repository = SqliteTestDataRepository(path)
+            cell = StoredTestCell("gain", "gain", "7", 7, "dB", "passed")
+            repository.save_cells("project", "001", [cell])
+            original, history = repository.load_rows("project"), repository.load_attempts("project")
+            with self.assertRaises(TestDataPersistenceError):
+                repository.replace_current_rows("project", [StoredTestRow("002", (cell, cell))])
+            self.assertEqual(original, repository.load_rows("project"))
+            self.assertEqual(history, repository.load_attempts("project"))
+            with closing(sqlite3.connect(path)) as connection:
+                connection.execute("ALTER TABLE test_rows DROP COLUMN table_visible")
+                connection.execute("ALTER TABLE test_rows DROP COLUMN table_order")
+                connection.commit()
+            migrated = SqliteTestDataRepository(path)
+            self.assertEqual(original, migrated.load_rows("project"))
+            self.assertEqual(history, migrated.load_attempts("project"))
+
     def test_cancelled_attempt_has_no_cells_preserves_value_and_is_exported(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "results.sqlite3"

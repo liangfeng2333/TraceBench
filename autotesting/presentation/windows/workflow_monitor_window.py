@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (
 )
 
 from autotesting.application.workflow_schema import ACTIONS, action_summary
+from autotesting.presentation.theme import monospace, set_role, space_rows
+from autotesting.presentation.windows.feedback_widgets import LogPanel
 
 
 class WorkflowMonitorDialog(QDialog):
@@ -22,15 +24,23 @@ class WorkflowMonitorDialog(QDialog):
         self.resize(1080, 700)
         self.setMinimumSize(820, 520)
         root = QVBoxLayout(self)
+        root.setContentsMargins(16, 16, 16, 16)
+        root.setSpacing(10)
         self.progress_label = QLabel()
         self.progress_label.setWordWrap(True)
+        set_role(self.progress_label, "hint")
         root.addWidget(self.progress_label)
         self.loop_label = QLabel()
         self.loop_label.setWordWrap(True)
+        set_role(self.loop_label, "muted")
         root.addWidget(self.loop_label)
         splitter = QSplitter(Qt.Orientation.Horizontal)
         root.addWidget(splitter, 1)
         self.tree = QTreeWidget()
+        self.tree.setAlternatingRowColors(True)
+        self.tree.setUniformRowHeights(True)
+        space_rows(self.tree)
+        self.tree.setIndentation(22)
         self.tree.setHeaderLabels(["流程步骤", "参数摘要"])
         self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         splitter.addWidget(self.tree)
@@ -45,16 +55,17 @@ class WorkflowMonitorDialog(QDialog):
         self.variable_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.variable_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         side.addWidget(self.variable_table, 1)
-        side.addWidget(QLabel("最近执行记录（结束后双击主表格查看完整日志）"))
-        self.trace_edit = QPlainTextEdit()
-        self.trace_edit.setReadOnly(True)
-        side.addWidget(self.trace_edit, 1)
+        side.addWidget(QLabel("最近执行记录（结束后 Shift+鼠标左键双击主表格查看完整日志）"))
+        self.log_panel = LogPanel()
+        self.trace_edit = self.log_panel.edit
+        side.addWidget(self.log_panel, 1)
         splitter.addWidget(right)
         splitter.setSizes([560, 500])
         footer = QHBoxLayout()
         footer.addWidget(QLabel("关闭此窗口不停止测试，可从“文件 → 实时流程...”重新打开。"))
         footer.addStretch()
         self.stop_button = QPushButton("停止测试")
+        set_role(self.stop_button, "danger")
         self.stop_button.clicked.connect(self._request_stop)
         footer.addWidget(self.stop_button)
         close = QPushButton("关闭窗口")
@@ -89,6 +100,7 @@ class WorkflowMonitorDialog(QDialog):
         self.progress_label.setStyleSheet("")
         self.loop_label.setText("")
         self.trace_edit.clear()
+        self.log_panel.set_entries([])
         self.variable_table.setRowCount(0)
         self.stop_button.setEnabled(True)
         self.last_event = {}
@@ -128,8 +140,9 @@ class WorkflowMonitorDialog(QDialog):
         bar = self.trace_edit.verticalScrollBar()
         follow = bar.value() >= bar.maximum() - 2
         position = bar.value()
-        self.trace_edit.setPlainText("\n".join(lines))
-        bar.setValue(bar.maximum() if follow else position)
+        self.log_panel.set_entries(zip(lines, (entry.get("status", "") for entry in event.get("trace", []))))
+        if not self.log_panel.toolbar.follow.isChecked():
+            bar.setValue(min(position, bar.maximum()))
 
     def finish(self, payload):
         metadata = payload.get("metadata", {})

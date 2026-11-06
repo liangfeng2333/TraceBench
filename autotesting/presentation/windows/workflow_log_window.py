@@ -3,6 +3,8 @@
 import json
 
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QPlainTextEdit, QTabWidget, QVBoxLayout
+from autotesting.presentation.theme import monospace, set_role
+from autotesting.presentation.windows.feedback_widgets import LogPanel
 
 
 class WorkflowLogDialog(QDialog):
@@ -11,14 +13,17 @@ class WorkflowLogDialog(QDialog):
         self.setWindowTitle("流程执行日志 · " + result.get("name", ""))
         self.resize(900, 620)
         root = QVBoxLayout(self)
+        root.setContentsMargins(16, 16, 16, 16)
+        root.setSpacing(10)
         metadata = result.get("metadata", {})
         message = QLabel(result.get("message", ""))
         message.setWordWrap(True)
+        set_role(message, "hint")
         root.addWidget(message)
         tabs = QTabWidget()
         root.addWidget(tabs)
-        self.trace_edit = QPlainTextEdit()
-        self.trace_edit.setReadOnly(True)
+        self.log_panel = LogPanel()
+        self.trace_edit = self.log_panel.edit
         rows = []
         statuses = {"completed": "完成", "error": "报错", "warning": "警告", "break": "退出循环", "cancelled": "已取消"}
         for entry in metadata.get("workflow_trace", []):
@@ -26,10 +31,11 @@ class WorkflowLogDialog(QDialog):
             rows.append(f"[{entry.get('elapsed_seconds', 0):.3f}s] {entry.get('step', '')} "
                         f"{entry.get('label', '')} [{statuses.get(entry.get('status'), entry.get('status', ''))}] "
                         f"{('(' + loops + ') ') if loops else ''}{entry.get('detail', '')}")
-        self.trace_edit.setPlainText("\n".join(rows) or "此记录没有流程执行日志。")
-        tabs.addTab(self.trace_edit, "执行日志")
+        self.log_panel.set_entries(zip(rows, (entry.get("status", "") for entry in metadata.get("workflow_trace", []))))
+        tabs.addTab(self.log_panel, "执行日志")
         variables = QPlainTextEdit()
         variables.setReadOnly(True)
+        monospace(variables)
         variables.setPlainText(json.dumps({"输入参数": metadata.get("workflow_inputs", {}), "变量": metadata.get("workflow_variables", {}),
             "方法版本": metadata.get("workflow_method"), "模块结果": metadata.get("workflow_modules", {}),
             "采集点": result.get("measurements", []), "不合格原因": metadata.get("workflow_failures", [])},
@@ -37,6 +43,7 @@ class WorkflowLogDialog(QDialog):
         tabs.addTab(variables, "变量与采集值")
         instruments = QPlainTextEdit()
         instruments.setReadOnly(True)
+        monospace(instruments)
         labels = {"signal_source": "信号源", "spectrum_analyzer": "频谱仪", "power_supply": "电源"}
         instruments.setPlainText("\n".join(f"{labels.get(entry['instrument'], entry['instrument'])} · {entry['operation']} · "
             f"{'复用' if entry.get('reused') else '执行'} · {entry.get('reason', '')}"

@@ -10,6 +10,7 @@ from autotesting.application.result_curves import CurveValue, PNCurve, ResultCur
 
 RESULT_VALUE_ROLE = int(Qt.ItemDataRole.UserRole) + 1
 RESULT_UNIT_ROLE = int(Qt.ItemDataRole.UserRole) + 2
+RESULT_STATUS_ROLE = int(Qt.ItemDataRole.UserRole) + 3
 
 
 def capture_result_curves(table):

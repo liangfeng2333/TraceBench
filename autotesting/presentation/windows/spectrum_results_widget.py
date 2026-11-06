@@ -4,11 +4,13 @@ from pathlib import Path
 
 from PySide6.QtCharts import QChart, QChartView, QLineSeries, QScatterSeries, QValueAxis
 from PySide6.QtCore import QPointF, Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen
-from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtGui import QColor, QCursor, QDesktopServices, QPainter, QPen
+from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QToolTip, QVBoxLayout, QWidget
 
 from autotesting.application.result_curves import smooth_curve
 from autotesting.presentation.windows.curve_processing_controls import CurveProcessingControls
+from autotesting.presentation.theme import CURVE_COLORS, style_chart
+from autotesting.presentation.windows.feedback_widgets import EmptyState
 
 
 class SpectrumResultsWidget(QWidget):
@@ -26,6 +28,9 @@ class SpectrumResultsWidget(QWidget):
             row.addWidget(self.overlay_toggle)
             self.reset = QPushButton("恢复视图")
             row.addWidget(self.reset)
+            self.save_button = QPushButton("保存图片…")
+            self.save_button.clicked.connect(self.save_image)
+            row.addWidget(self.save_button)
             layout.addLayout(row)
             self.processing = CurveProcessingControls()
             layout.addWidget(self.processing)
@@ -34,6 +39,8 @@ class SpectrumResultsWidget(QWidget):
             self.trace_list.hide()
             for index, trace in enumerate(traces):
                 entry = QListWidgetItem(self._trace_label(index))
+                entry.setToolTip(self._trace_label(index))
+                entry.setForeground(QColor(CURVE_COLORS[index % len(CURVE_COLORS)]))
                 entry.setFlags(entry.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 entry.setCheckState(Qt.CheckState.Checked)
                 self.trace_list.addItem(entry)
@@ -48,11 +55,13 @@ class SpectrumResultsWidget(QWidget):
             self.y_axis.setLabelFormat("%.1f")
             self.chart.addAxis(self.x_axis, Qt.AlignmentFlag.AlignBottom)
             self.chart.addAxis(self.y_axis, Qt.AlignmentFlag.AlignLeft)
+            style_chart(self.chart, (self.x_axis, self.y_axis))
             self.view = QChartView(self.chart)
             self.view.setMinimumHeight(240)
             self.view.setRenderHint(QPainter.RenderHint.Antialiasing)
             self.view.setRubberBand(QChartView.RubberBand.RectangleRubberBand)
             layout.addWidget(self.view, 1)
+            self.empty_state = EmptyState(self.view.viewport(), "暂无可显示的迹线", "在多曲线列表中勾选迹线，或关闭叠加后选择单条曲线。")
             self.selector.currentIndexChanged.connect(self._show_trace)
             self.overlay_toggle.toggled.connect(self._overlay_changed)
             self.trace_list.itemChanged.connect(lambda _entry: self._show_trace(self.selector.currentIndex()))
@@ -71,6 +80,10 @@ class SpectrumResultsWidget(QWidget):
             self.files.setMaximumHeight(min(100, 24 * min(len(artifacts), 3) + 8))
             self.files.itemDoubleClicked.connect(self._open_file)
             layout.addWidget(self.files)
+        if not traces and not artifacts:
+            label = QLabel("暂无曲线或采集文件。完成曲线采集步骤后可在这里查看。")
+            label.setWordWrap(True)
+            layout.addWidget(label)
 
     def _trace_label(self, index):
         trace = self.traces[index]
@@ -89,7 +102,7 @@ class SpectrumResultsWidget(QWidget):
         self.series = None
         all_points = []
         notes = []
-        palette = ("#1875d1", "#e86a16", "#16966b", "#9956c8", "#ce3c6b", "#65831d")
+        palette = CURVE_COLORS
         for row in indices:
             trace = self.traces[row]
             original = list(zip(trace["frequencies_hz"], trace["amplitudes_dbm"]))
@@ -107,6 +120,7 @@ class SpectrumResultsWidget(QWidget):
             series.setPen(QPen(QColor(palette[row % len(palette)]), 2))
             series.replace(points)
             self.chart.addSeries(series)
+            series.hovered.connect(lambda point, state, label=self._trace_label(row): self._hover(point, state, label))
             series.attachAxis(self.x_axis)
             series.attachAxis(self.y_axis)
             if self.series is None:
@@ -128,10 +142,12 @@ class SpectrumResultsWidget(QWidget):
                     marker.setVisible(False)
                 all_points.extend(raw.points())
         self.chart.legend().setVisible(len(indices) > 1)
+        self.empty_state.show_message(not all_points)
         self.chart.legend().setAlignment(Qt.AlignmentFlag.AlignBottom)
         if self.processing.method == "spline":
             notes.append("三次样条可能超出原始点范围；需要保形时可选择保形三次插值")
-        self.processing_status.setText("；".join(dict.fromkeys(notes)))
+        count = sum(len(self.traces[row]["frequencies_hz"]) for row in indices)
+        self.processing_status.setText("；".join([f"{len(indices)} 条迹线 · {count} 个采集点", *dict.fromkeys(notes)]))
         if all_points:
             frequencies = [point.x() for point in all_points]
             self.x_axis.setRange(min(frequencies), max(frequencies))
@@ -141,6 +157,21 @@ class SpectrumResultsWidget(QWidget):
         else:
             self.x_axis.setRange(0, 1)
             self.y_axis.setRange(-100, 0)
+
+    def _hover(self, point, state, label):
+        if state:
+            QToolTip.showText(QCursor.pos(), f"{label}\n频率：{point.x():.9g} MHz\n电平：{point.y():.9g} dBm", self.view)
+        else:
+            QToolTip.hideText()
+
+    def save_image(self):
+        filename, _ = QFileDialog.getSaveFileName(self, "保存频谱图片", "频谱曲线.png", "PNG 图片 (*.png)")
+        if filename:
+            path = Path(filename)
+            if path.suffix.lower() != ".png":
+                path = Path(str(path) + ".png")
+            if not self.view.grab().save(str(path), "PNG"):
+                QMessageBox.warning(self, "保存失败", f"无法保存图片：{path}")
 
     def _open_file(self, item):
         path = Path(item.text())

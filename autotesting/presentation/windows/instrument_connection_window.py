@@ -11,6 +11,7 @@ from autotesting.application.instrument_connection_service import (
 )
 from autotesting.presentation.generated.connect_ui import Ui_Form as ConnectUi
 from autotesting.presentation.background_task import BackgroundTask
+from autotesting.presentation.theme import set_role
 from autotesting.domain.instrument_discovery import InstrumentScanResult
 from drivers.scpi_instrument import InstrumentDriverError, InstrumentIdentity
 
@@ -51,6 +52,15 @@ class InstrumentConnectionWindow(QWidget):
             "spectrum_analyzer": self.ui.ModelSA,
             "power_supply": self.ui.ModelPS,
         }
+        self._status_labels = {}
+        title = QLabel("连接状态")
+        set_role(title, "section")
+        self.ui.instrumentGrid.addWidget(title, 0, 3)
+        for row, instrument_id in enumerate(self._controls, 1):
+            label = QLabel()
+            label.setMinimumWidth(70)
+            self._status_labels[instrument_id] = label
+            self.ui.instrumentGrid.addWidget(label, row, 3)
         for instrument_id, (check_box, line_edit) in self._controls.items():
             check_box.setChecked((saved_selections or {}).get(instrument_id) is True)
             check_box.toggled.connect(
@@ -249,6 +259,13 @@ class InstrumentConnectionWindow(QWidget):
                     if state.connected
                     else "未连接"
                 )
+            )
+            label = self._status_labels[instrument_id]
+            label.setText("已连接" if state.connected else "未连接")
+            label.setStyleSheet(
+                "color: #147d57; background: #eaf7f0; border-radius: 4px; padding: 5px 8px;"
+                if state.connected else
+                "color: #64748b; background: #edf1f7; border-radius: 4px; padding: 5px 8px;"
             )
             if state.address and (state.connected or not line_edit.text().strip()):
                 line_edit.setText(state.address)

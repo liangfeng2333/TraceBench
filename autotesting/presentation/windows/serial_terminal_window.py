@@ -2,11 +2,14 @@
 
 from collections import deque
 
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtGui import QFontDatabase, QTextCursor
+from PySide6.QtWidgets import QLabel
 
 from autotesting.presentation.serial_port_controller import SerialPortController
 from autotesting.presentation.windows.attached_tool_window import AttachedToolWindow
 from autotesting.presentation.generated.serial_terminal_ui import Ui_SerialTerminalWindow
+from autotesting.presentation.windows.feedback_widgets import LogHighlighter, LogToolbar
+from autotesting.presentation.theme import set_role
 
 
 class SerialTerminalWindow(AttachedToolWindow):
@@ -16,6 +19,16 @@ class SerialTerminalWindow(AttachedToolWindow):
         self._records = deque(controller.traffic_history, maxlen=2000)
         self.ui = Ui_SerialTerminalWindow()
         self.ui.setupUi(self)
+        self.log_toolbar = LogToolbar((("全部方向", ""), ("发送 TX", "TX"), ("接收 RX", "RX")))
+        self.ui.root_layout.insertWidget(self.ui.root_layout.indexOf(self.ui.log_edit), self.log_toolbar)
+        self.record_count = QLabel()
+        set_role(self.record_count, "muted")
+        self.ui.display_layout.insertWidget(2, self.record_count)
+        self.highlighter = LogHighlighter(self.ui.log_edit.document())
+        self._visible_count = 0
+        self.log_toolbar.search.textChanged.connect(self._render_records)
+        self.log_toolbar.filter.currentIndexChanged.connect(self._render_records)
+        self.log_toolbar.follow.toggled.connect(self._render_records)
         for combo in (self.ui.display_format, self.ui.send_format):
             combo.setItemData(0, "hex")
             combo.setItemData(1, "text")
@@ -28,6 +41,7 @@ class SerialTerminalWindow(AttachedToolWindow):
         self.ui.send_format.currentIndexChanged.connect(self._update_send_format)
         self.ui.display_format.currentIndexChanged.connect(self._render_records)
         self.ui.clear_button.clicked.connect(self._clear_records)
+        self.ui.close_button.clicked.connect(self.close)
         self.ui.send_button.clicked.connect(self.send_input)
         self.ui.input_edit.returnPressed.connect(self.send_input)
         self._update_send_format()
@@ -89,14 +103,43 @@ class SerialTerminalWindow(AttachedToolWindow):
         return f"[{timestamp}] {label} ({len(record.payload)} B)  {content}"
 
     def _append_record(self, record):
+        bar = self.ui.log_edit.verticalScrollBar()
+        position = bar.value()
+        expired = self._records[0] if len(self._records) == self._records.maxlen else None
         self._records.append(record)
-        self.ui.log_edit.appendPlainText(self._format_record(record))
+        if expired is not None and self._matches_record(expired):
+            cursor = QTextCursor(self.ui.log_edit.document())
+            cursor.movePosition(QTextCursor.MoveOperation.Start)
+            cursor.select(QTextCursor.SelectionType.BlockUnderCursor)
+            cursor.removeSelectedText()
+            cursor.deleteChar()
+            self._visible_count -= 1
+        if self._matches_record(record):
+            self.ui.log_edit.appendPlainText(self._format_record(record))
+            self._visible_count += 1
+        if not self.log_toolbar.follow.isChecked():
+            bar.setValue(min(position, bar.maximum()))
+        self.record_count.setText(f"{self._visible_count} / {len(self._records)} 条")
+
+    def _matches_record(self, record):
+        direction = self.log_toolbar.filter.currentData()
+        query = self.log_toolbar.search.text().strip().casefold()
+        return (not direction or direction == record.direction) and (
+            not query or query in self._format_record(record).casefold())
 
     def _render_records(self, *_args):
-        self.ui.log_edit.setPlainText("\n".join(self._format_record(record) for record in self._records))
-        self.ui.log_edit.verticalScrollBar().setValue(self.ui.log_edit.verticalScrollBar().maximum())
+        records = [record for record in self._records if self._matches_record(record)]
+        bar = self.ui.log_edit.verticalScrollBar()
+        position = bar.value()
+        self.ui.log_edit.setPlainText("\n".join(self._format_record(record) for record in records))
+        self._visible_count = len(records)
+        bar.setValue(bar.maximum() if self.log_toolbar.follow.isChecked() else min(position, bar.maximum()))
+        self.record_count.setText(f"{len(records)} / {len(self._records)} 条")
+        self.ui.log_edit.setPlaceholderText("没有匹配的记录，请调整方向或搜索词。" if self._records
+                                            else "暂无串口记录。打开串口后，发送和接收数据会显示在这里。")
 
     def _clear_records(self):
         self.controller.clear_traffic()
         self._records.clear()
         self.ui.log_edit.clear()
+        self._render_records()

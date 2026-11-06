@@ -1,11 +1,32 @@
 """可查看、编辑和保存主窗口快捷键的工具窗口。"""
 
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import QHeaderView, QKeySequenceEdit, QTableWidgetItem
+from PySide6.QtWidgets import QHeaderView, QKeySequenceEdit, QLineEdit, QTableWidgetItem
 
 from autotesting.presentation.generated.shortcut_window_ui import Ui_ShortcutWindow
 from autotesting.presentation.shortcut_bindings import DEFAULT_SHORTCUTS, SHORTCUT_SPECS
 from autotesting.presentation.windows.attached_tool_window import AttachedToolWindow
+
+
+class EnterKeySequenceEdit(QKeySequenceEdit):
+    """将主回车的显示名改为 Enter，保留 Qt 内部的 Key_Return 绑定。"""
+
+    def __init__(self):
+        super().__init__()
+        self.keySequenceChanged.connect(self._format_display)
+        self.editingFinished.connect(self._format_display)
+
+    def _format_display(self, *_):
+        line = self.findChild(QLineEdit)
+        line.setText(line.text().replace("Return", "Enter"))
+
+    def keyPressEvent(self, event):
+        super().keyPressEvent(event)
+        self._format_display()
+
+    def keyReleaseEvent(self, event):
+        super().keyReleaseEvent(event)
+        self._format_display()
 
 
 class ShortcutWindow(AttachedToolWindow):
@@ -24,7 +45,7 @@ class ShortcutWindow(AttachedToolWindow):
         self.editors = {}
         for row, spec in enumerate(SHORTCUT_SPECS):
             table.setItem(row, 0, QTableWidgetItem(spec.label))
-            editor = QKeySequenceEdit()
+            editor = EnterKeySequenceEdit()
             editor.setObjectName(f"shortcut_{spec.key}")
             editor.setMaximumSequenceLength(1)
             editor.setClearButtonEnabled(True)

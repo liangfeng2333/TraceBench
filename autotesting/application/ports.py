@@ -58,6 +58,10 @@ class TestDataRepository(Protocol):
     def load_rows(self, project_key: str) -> Tuple[StoredTestRow, ...]:
         ...
 
+    def replace_current_rows(self, project_key: str, rows: Sequence[StoredTestRow]) -> None:
+        """保存当前结果表编辑，不删除或追加历史测试记录。"""
+        ...
+
     def save_attempt(self, project_key: str, pn: str, trace: TestAttemptTrace) -> None:
         """追加无结果单元格的执行记录，不改变已保存测量值。"""
         ...

@@ -2,51 +2,272 @@
 <ui version="4.0">
  <class>ResultCurveDialog</class>
  <widget class="QDialog" name="ResultCurveDialog">
-  <property name="geometry"><rect><x>0</x><y>0</y><width>1120</width><height>740</height></rect></property>
-  <property name="minimumSize"><size><width>860</width><height>580</height></size></property>
-  <property name="windowTitle"><string>测试结果曲线</string></property>
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>1120</width>
+    <height>740</height>
+   </rect>
+  </property>
+  <property name="minimumSize">
+   <size>
+    <width>860</width>
+    <height>580</height>
+   </size>
+  </property>
+  <property name="windowTitle">
+   <string>测试结果曲线</string>
+  </property>
   <layout class="QVBoxLayout" name="rootLayout" stretch="0,0,1,0,0,0">
-   <item><widget class="QLabel" name="summaryLabel"><property name="text"><string>选中的测试结果</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+   <item>
+    <widget class="QLabel" name="summaryLabel">
+     <property name="text">
+      <string>选中的测试结果</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+     <property name="uiRole" stdset="0">
+      <string notr="true">section</string>
+     </property>
+    </widget>
+   </item>
    <item>
     <layout class="QHBoxLayout" name="controlsLayout">
-     <item><widget class="QLabel" name="unitLabel"><property name="text"><string>单位</string></property></widget></item>
-     <item><widget class="QComboBox" name="unitCombo"/></item>
-     <item><widget class="QLabel" name="methodLabel"><property name="text"><string>曲线处理</string></property></widget></item>
-     <item><widget class="QComboBox" name="methodCombo"/></item>
-     <item><widget class="QLabel" name="degreeLabel"><property name="text"><string>阶数</string></property></widget></item>
-     <item><widget class="QSpinBox" name="degreeSpin"><property name="minimum"><number>1</number></property><property name="maximum"><number>5</number></property><property name="value"><number>2</number></property></widget></item>
-     <item><widget class="QLabel" name="windowLabel"><property name="text"><string>平均窗口</string></property></widget></item>
-     <item><widget class="QSpinBox" name="windowSpin"><property name="minimum"><number>3</number></property><property name="maximum"><number>21</number></property><property name="singleStep"><number>2</number></property><property name="value"><number>3</number></property></widget></item>
-     <item><widget class="QCheckBox" name="showRawCheck"><property name="text"><string>显示原始点</string></property><property name="checked"><bool>true</bool></property></widget></item>
-     <item><spacer name="controlsSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>10</width><height>20</height></size></property></spacer></item>
-     <item><widget class="QPushButton" name="resetButton"><property name="text"><string>恢复视图</string></property></widget></item>
+     <item>
+      <widget class="QLabel" name="unitLabel">
+       <property name="text">
+        <string>单位</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QComboBox" name="unitCombo" />
+     </item>
+     <item>
+      <widget class="QLabel" name="methodLabel">
+       <property name="text">
+        <string>曲线处理</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QComboBox" name="methodCombo" />
+     </item>
+     <item>
+      <widget class="QLabel" name="degreeLabel">
+       <property name="text">
+        <string>阶数</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QSpinBox" name="degreeSpin">
+       <property name="minimum">
+        <number>1</number>
+       </property>
+       <property name="maximum">
+        <number>5</number>
+       </property>
+       <property name="value">
+        <number>2</number>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="windowLabel">
+       <property name="text">
+        <string>平均窗口</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QSpinBox" name="windowSpin">
+       <property name="minimum">
+        <number>3</number>
+       </property>
+       <property name="maximum">
+        <number>21</number>
+       </property>
+       <property name="singleStep">
+        <number>2</number>
+       </property>
+       <property name="value">
+        <number>3</number>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QCheckBox" name="showRawCheck">
+       <property name="text">
+        <string>显示原始点</string>
+       </property>
+       <property name="checked">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="controlsSpacer">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>10</width>
+         <height>20</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="resetButton">
+       <property name="text">
+        <string>恢复视图</string>
+       </property>
+       <property name="autoDefault">
+        <bool>false</bool>
+       </property>
+      </widget>
+     </item>
     </layout>
    </item>
    <item>
     <widget class="QSplitter" name="splitter">
-     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+     <property name="orientation">
+      <enum>Qt::Horizontal</enum>
+     </property>
      <widget class="QWidget" name="pnPanel">
       <layout class="QVBoxLayout" name="pnLayout">
-       <item><widget class="QLabel" name="pnLabel"><property name="text"><string>PN 曲线</string></property></widget></item>
-       <item><widget class="QListWidget" name="pnList"/></item>
-       <item><layout class="QHBoxLayout" name="pnButtonsLayout">
-        <item><widget class="QPushButton" name="selectAllButton"><property name="text"><string>全选</string></property></widget></item>
-        <item><widget class="QPushButton" name="selectNoneButton"><property name="text"><string>清空</string></property></widget></item>
-       </layout></item>
+       <item>
+        <widget class="QLabel" name="pnLabel">
+         <property name="text">
+          <string>PN 曲线</string>
+         </property>
+         <property name="uiRole" stdset="0">
+          <string notr="true">section</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QListWidget" name="pnList" />
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="pnButtonsLayout">
+         <item>
+          <widget class="QPushButton" name="selectAllButton">
+           <property name="text">
+            <string>全选</string>
+           </property>
+           <property name="autoDefault">
+            <bool>false</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="selectNoneButton">
+           <property name="text">
+            <string>清空</string>
+           </property>
+           <property name="autoDefault">
+            <bool>false</bool>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
       </layout>
      </widget>
-     <widget class="QWidget" name="chartContainer"/>
+     <widget class="QWidget" name="chartContainer" />
     </widget>
    </item>
-   <item><widget class="QLabel" name="statusLabel"><property name="text"><string/></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-   <item><widget class="QLabel" name="helpLabel"><property name="text"><string>横轴按表格当前列顺序等间隔排列。框选曲线可放大；平滑仅用于显示，不修改测试结果。</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-   <item><layout class="QHBoxLayout" name="footerLayout">
-    <item><widget class="QPushButton" name="saveImageButton"><property name="text"><string>保存图片...</string></property></widget></item>
-    <item><spacer name="footerSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
-    <item><widget class="QPushButton" name="closeButton"><property name="text"><string>关闭</string></property></widget></item>
-   </layout></item>
+   <item>
+    <widget class="QLabel" name="statusLabel">
+     <property name="text">
+      <string />
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+     <property name="uiRole" stdset="0">
+      <string notr="true">muted</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="helpLabel">
+     <property name="text">
+      <string>横轴按表格当前列顺序等间隔排列。框选曲线可放大；平滑仅用于显示，不修改测试结果。</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+     <property name="uiRole" stdset="0">
+      <string notr="true">muted</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="footerLayout">
+     <item>
+      <widget class="QPushButton" name="saveImageButton">
+       <property name="text">
+        <string>保存图片...</string>
+       </property>
+       <property name="uiRole" stdset="0">
+        <string notr="true">primary</string>
+       </property>
+       <property name="autoDefault">
+        <bool>false</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="footerSpacer">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>40</width>
+         <height>20</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="closeButton">
+       <property name="text">
+        <string>关闭</string>
+       </property>
+       <property name="autoDefault">
+        <bool>false</bool>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <property name="leftMargin">
+    <number>16</number>
+   </property>
+   <property name="topMargin">
+    <number>16</number>
+   </property>
+   <property name="rightMargin">
+    <number>16</number>
+   </property>
+   <property name="bottomMargin">
+    <number>16</number>
+   </property>
+   <property name="spacing">
+    <number>10</number>
+   </property>
   </layout>
+  <property name="windowSurface" stdset="0">
+   <bool>true</bool>
+  </property>
  </widget>
- <resources/>
- <connections/>
+ <resources />
+ <connections />
 </ui>
