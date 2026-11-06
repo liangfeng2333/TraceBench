@@ -150,7 +150,7 @@ def execute_phase_noise(selected, context):
     values={key:value for key,value in selected.parameters.items() if key in names}
     values['PNPoints']=[{'offset_hz':offset,'mode':mode,'minimum':lower if lower is not None else -120,
         'maximum':upper if upper is not None else 0} for offset,(lower,upper) in zip(selected.parameters['PNOffsetsHz'],targets)]
-    return WorkflowTestStep().execute(TestItem(selected.item_id,{'steps':'testWorkflowSteps','Workflow':workflow,'WorkflowInputs':values}),context,inherit_measurement_delay=True)
+    return WorkflowTestStep().execute(TestItem(selected.item_id,{'steps':'testWorkflowSteps','Workflow':workflow,'WorkflowInputs':values}),context)
 
 class RfTestStepsTest(unittest.TestCase):
     def test_four_limit_directions_apply_to_numeric_results(self) -> None:

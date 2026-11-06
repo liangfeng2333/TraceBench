@@ -1,3 +1,3 @@
 """AutoTesting 射频自动化测试应用。"""
 
-__version__ = "0.3.10"
+__version__ = "1.0.0"

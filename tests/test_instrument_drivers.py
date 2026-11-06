@@ -283,9 +283,9 @@ class UniTUDP3305SETest(unittest.TestCase):
                 "INST CH3",
                 "OUTP OFF",
                 "INST CH3",
-                "SOUR:VOLT 5",
+                "SOUR3:VOLT 5",
                 "INST CH3",
-                "SOUR:CURR 1",
+                "SOUR3:CURR 1",
                 "INST CH3",
                 "OUTP ON",
                 "INST CH3",
@@ -302,6 +302,24 @@ class UniTUDP3305SETest(unittest.TestCase):
 
         self.assertEqual(1.0, measurement.power_w)
         self.assertNotIn("MEAS:POWE?", resource.queries)
+
+    def test_channel_setpoints_explicitly_address_source_number(self) -> None:
+        resource = FakeVisaResource({'SOUR1:VOLT?': '28', 'SOUR3:VOLT?': '5',
+                                     'SOUR1:CURR?': '4', 'SOUR3:CURR?': '1'})
+        driver = UniTUDP3305SE(resource)
+        self.assertEqual(28, driver.get_voltage_setpoint(1))
+        self.assertEqual(5, driver.get_voltage_setpoint(3))
+        self.assertEqual(4, driver.get_current_setpoint(1))
+        self.assertEqual(1, driver.get_current_setpoint(3))
+        self.assertNotIn('SOUR:VOLT?', resource.queries)
+        self.assertNotIn('SOUR:CURR?', resource.queries)
+
+    def test_remote_local_keeps_keyboard_lock_and_output_unchanged(self) -> None:
+        resource = FakeVisaResource()
+        driver = UniTUDP3305SE(resource)
+        driver.enter_remote()
+        driver.return_to_local()
+        self.assertEqual([], resource.writes)
 
     def test_does_not_expose_fixed_usb_channel_four(self) -> None:
         with self.assertRaisesRegex(InstrumentDriverError, "1、2 或 3"):

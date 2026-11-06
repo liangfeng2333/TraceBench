@@ -34,6 +34,7 @@ from autotesting.infrastructure.app_settings_repository import AppSettingsReposi
 from autotesting.infrastructure.csv_table_export import export_table_csv
 from autotesting.infrastructure.yaml_method_repository import TestMethodLibrary
 from autotesting.presentation.background_task import BackgroundTask
+from autotesting.presentation.workflow_prompt import WorkflowPromptController
 from autotesting.presentation.serial_port_controller import SerialPortController
 from autotesting.presentation.shortcut_bindings import MainWindowShortcuts, validate_bindings
 from autotesting.presentation.result_curve_data import RESULT_UNIT_ROLE, RESULT_VALUE_ROLE, capture_result_curves
@@ -160,6 +161,8 @@ class MainWindow(QMainWindow):
         self.ui.actionTestSelectedCell.triggered.connect(self.run_selected_cell_test)
         if isinstance(self.test_execution_service, TestExecutionService):
             self.test_execution_service.set_serial_command_sender(self.serial_controller)
+            self.workflow_prompt = WorkflowPromptController(self)
+            self.test_execution_service.set_workflow_prompt(self.workflow_prompt)
         self.ui.DelayhorizontalSlider.setRange(0, 500)
         delay_validator = QDoubleValidator(0.0, 5.0, 2, self)
         delay_validator.setNotation(QDoubleValidator.Notation.StandardNotation)

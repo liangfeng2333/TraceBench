@@ -7,8 +7,13 @@
 建议每类仪器先定义抽象接口，再分别实现真实仪器和模拟仪器，方便无硬件测试。
 
 当前 `PyVisaInstrumentConnector` 将输入的 IP 地址转换成
-`TCPIP0::<IP>::inst0::INSTR`，再通过 PyVISA 默认后端建立会话。环境中需要安装
-NI-VISA 或 Keysight IO Libraries 等 VISA 实现，且其位数必须与 Python 一致。
+`TCPIP0::<IP>::inst0::INSTR`，通过 `PythonNetworkResourceManager` 显式使用随包的
+`pyvisa.ResourceManager("@py")` 建立会话。
+网口 VXI-11 控制不需要 NI-VISA 或 Keysight IO Libraries。USBTMC/GPIB 不属于本发布版本的免驱范围。
+
+PyVISA-py 0.7.2 的 VXI-11 Remote/Local 通过底层 `device_remote` / `device_local` 补齐。
+UDP3305S-E 不实现这两项 RPC，但可直接收发 SCPI；驱动不会借此改变键盘锁状态。
+UDP3305S-E 电压和限流的 SOURce 命令必须明确写出通道编号；省略编号固定指向 CH1，即使此前已执行 INST。
 
 测试会话通过 VISA `control_ren` 进入远控、恢复 Local，不关闭连接、不发送复位或输出开关命令。后端不支持时只记录提示，不中断测试。Agilent/Keysight X 系列、PSA/ESA 频谱仪通过 `CAL:AUTO?` 保存原模式，使用 `CAL:AUTO OFF` 暂停自动校准；结束时按原模式写回并回读核对，随后才切回 Local。保留仪器返回的模式枚举，不强制转换成开/关。未知厂商的兼容频谱仪以及未实现校准控制协议的信号源、电源，不发送猜测的校准命令。
 

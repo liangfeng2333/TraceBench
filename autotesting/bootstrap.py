@@ -14,6 +14,8 @@ from autotesting.infrastructure.sqlite_test_data_repository import SqliteTestDat
 from autotesting.infrastructure.app_settings_repository import AppSettingsRepository
 from autotesting.presentation.windows.main_window import MainWindow
 from autotesting.runtime_paths import data_directory
+from autotesting.default_data import initialize_default_projects
+from autotesting import __version__
 from drivers.instrument_factory import SupportedInstrumentDriverFactory
 from drivers.pyvisa_connector import PyVisaInstrumentConnector
 
@@ -24,6 +26,9 @@ class AutoTestingApplication:
     def __init__(self, argv: Optional[Sequence[str]] = None) -> None:
         qt_argv = list(argv) if argv is not None else sys.argv
         self.app = QApplication.instance() or QApplication(qt_argv)
+        self.app.setApplicationName("AutoTesting")
+        self.app.setApplicationVersion(__version__)
+        initialize_default_projects(data_directory())
         self.config_service = ConfigService(YamlConfigRepository())
         self.selection_service = TestSelectionService()
         self.instrument_connection_service = InstrumentConnectionService(
@@ -47,6 +52,7 @@ class AutoTestingApplication:
             self.settings_repository,
         )
         self.main_window.show()
+        self.main_window.setWindowTitle(f"AutoTesting {__version__}")
 
     def run(self) -> int:
         return self.app.exec()

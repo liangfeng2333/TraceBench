@@ -112,9 +112,9 @@ steps:
       delta_offset_hz: ${deltaOffset}
     judge: true
     parameters:
-      LowerLimit: -35
-      idealValue: ${idealValue}
-      LimitMode: ${LimitMode}
+      mode: maximum
+      minimum: -35
+      maximum: ${idealValue}
     index: '-1'
     labels: ''
     target: margin
@@ -126,9 +126,9 @@ steps:
   unit: dB
   judgment: numeric
   parameters:
-    LowerLimit: -35
-    idealValue: ${idealValue}
-    LimitMode: ${LimitMode}
+    mode: maximum
+    minimum: -35
+    maximum: ${idealValue}
   metadata:
     tone_spacing_hz: ${ToneSpacingHz}
     source_power_dbm: ${sourcePower}
@@ -162,32 +162,32 @@ inputs:
   type: number
   default: 20
   unit: dBm
-- name: SARBWHz
+- advanced: true
+  name: SARBWHz
   label: 分辨率带宽
   type: number
   default: 1
   unit: Hz
-  advanced: true
   minimum: 1.0e-12
-- name: SARBWAuto
+- advanced: true
+  name: SARBWAuto
   label: 自动分辨率带宽
   type: boolean
   default: true
   unit: ''
-  advanced: true
-- name: SAVBWHz
+- advanced: true
+  name: SAVBWHz
   label: 视频带宽
   type: number
   default: 1
   unit: Hz
-  advanced: true
   minimum: 1.0e-12
-- name: SAVBWAuto
+- advanced: true
+  name: SAVBWAuto
   label: 自动视频带宽
   type: boolean
   default: true
   unit: ''
-  advanced: true
 - name: SSStartPow
   label: 扫描起始功率
   type: number
@@ -215,31 +215,26 @@ inputs:
   type: number
   default: 20
   unit: dBm
-- name: MultitoneSetupTime
+- advanced: true
+  name: MultitoneSetupTime
   label: 双音配置等待
   type: number
   default: 2
   unit: s
-  advanced: true
   minimum: 0
-- name: SettlingTime
+- advanced: true
+  name: SettlingTime
   label: 稳定等待
   type: number
   default: 0.1
   unit: s
-  advanced: true
   minimum: 0
 - name: idealValue
   label: 合格目标
   type: data
   default: -35
   unit: dB
-- name: LimitMode
-  label: 判定方向
-  type: text
-  default: maximum
-  unit: ''
-  choices:
+- choices:
   - label: 至少达到（含边界）
     value: minimum
   - label: 不超过（含边界）
@@ -248,6 +243,11 @@ inputs:
     value: inside
   - label: 区间之外（不含边界）
     value: outside
+  name: LimitMode
+  label: 判定方向
+  type: text
+  default: maximum
+  unit: ''
 cleanup:
 - action: source_modulation
   enabled: false

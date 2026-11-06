@@ -47,6 +47,10 @@ def clone_steps(nodes, workflow, variables):
             value = node.get(field.key)
             if field.kind == 'mapping':
                 node[field.key] = bindings(value)
+            elif field.kind == 'serial_frame' and isinstance(value, dict) and isinstance(value.get('fields'), dict):
+                for rule in value['fields'].values():
+                    if isinstance(rule, dict) and rule.get('kind') == 'value' and isinstance(rule.get('expression'), str):
+                        rule['expression'] = expression(rule['expression'])
             elif isinstance(value, str):
                 if field.kind in {'expression', 'name', 'bool'}:
                     node[field.key] = expression(value)

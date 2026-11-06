@@ -34,6 +34,12 @@ class UniTUDP3305SE(ScpiInstrument):
         channel_number = self._validate_channel(channel)
         self.write(f"INST CH{channel_number}")
 
+    def enter_remote(self) -> None:
+        """该型号直接接受 SCPI，不实现 VXI-11 device_remote；保留键盘锁状态。"""
+
+    def return_to_local(self) -> None:
+        """该型号无 VXI-11 device_local 操作，不将键盘锁开关冒充 Local。"""
+
     def set_voltage(self, channel: int, voltage_v: float) -> None:
         channel_number = self._validate_channel(channel)
         maximum_voltage, _maximum_current = self.CHANNEL_LIMITS[channel_number]
@@ -42,13 +48,14 @@ class UniTUDP3305SE(ScpiInstrument):
         )
         with self._io_lock:
             self.select_channel(channel_number)
-            self.write(f"SOUR:VOLT {format_number(voltage)}")
+            # 此系列省略 SOURce 的通道编号会固定寻址 CH1，不能依赖 INST。
+            self.write(f"SOUR{channel_number}:VOLT {format_number(voltage)}")
 
     def get_voltage_setpoint(self, channel: int) -> float:
         channel_number = self._validate_channel(channel)
         with self._io_lock:
             self.select_channel(channel_number)
-            return self.query_float("SOUR:VOLT?")
+            return self.query_float(f"SOUR{channel_number}:VOLT?")
 
     def set_current(self, channel: int, current_a: float) -> None:
         channel_number = self._validate_channel(channel)
@@ -58,13 +65,13 @@ class UniTUDP3305SE(ScpiInstrument):
         )
         with self._io_lock:
             self.select_channel(channel_number)
-            self.write(f"SOUR:CURR {format_number(current)}")
+            self.write(f"SOUR{channel_number}:CURR {format_number(current)}")
 
     def get_current_setpoint(self, channel: int) -> float:
         channel_number = self._validate_channel(channel)
         with self._io_lock:
             self.select_channel(channel_number)
-            return self.query_float("SOUR:CURR?")
+            return self.query_float(f"SOUR{channel_number}:CURR?")
 
     def configure_channel(self, channel: int, voltage_v: float, current_a: float) -> None:
         """配置电压和限流；为安全起见不会自动打开输出。"""

@@ -12,17 +12,18 @@ from PySide6.QtWidgets import (
     QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget,
 )
 
-from autotesting.application.workflow_schema import LOOP_ACTIONS, ACTIONS, action_summary, empty_workflow, expression_kind, new_action
+from autotesting.application.workflow_schema import LOOP_ACTIONS, ACTIONS, action_summary, empty_workflow, expression_kind, new_action, spectrum_field_active
 from autotesting.application.workflow_test_step import WorkflowValidationError, validate_workflow, workflow_scope
 from autotesting.application.workflow_inputs import INPUT_TYPES, input_specs
 from autotesting.presentation.windows.workflow_expression_edit import expression_widget
+from autotesting.presentation.windows.workflow_serial_frame_editor import SerialFrameEditor
 from autotesting.presentation.windows.combo_wheel_guard import ScrollSafeComboBox
 from autotesting.presentation.windows.operation_progress import run_with_progress
 from autotesting.presentation.windows.list_edit_actions import ListEditActions, ListUndoHistory
 from autotesting.application.workflow_editing import clone_steps, walk_steps
 from autotesting.domain.models import ConfigurationError, parse_serial_commands
 from autotesting.presentation.windows.workflow_controls import (
-    ActionPicker, ValueEditor, ConditionEditor, RuleEditor, MappingEditor, DependencyEditor, TableEditor, TableDefinitionEditor, MeasurementNameEditor, DirectoryEditor, FilenameTemplateEditor)
+    ActionPicker, ValueEditor, ConditionEditor, RuleEditor, MappingEditor, DependencyEditor, TableEditor, TableDefinitionEditor, MeasurementNameEditor, DirectoryEditor, FilenameTemplateEditor, MessageTemplateEditor)
 
 
 
@@ -355,9 +356,11 @@ class WorkflowEditorDialog(QDialog):
             if title:
                 self._selected_node["title"] = title
         for key, widget in self._fields.items():
-            if isinstance(widget, (ValueEditor, MappingEditor, RuleEditor, DependencyEditor)):
+            if isinstance(widget, (ValueEditor, MappingEditor, RuleEditor, DependencyEditor, SerialFrameEditor)):
                 value = widget.value()
             elif isinstance(widget, ConditionEditor):
+                value = widget.text()
+            elif isinstance(widget, MessageTemplateEditor):
                 value = widget.text()
             elif isinstance(widget, QCheckBox):
                 value = widget.isChecked()
@@ -442,6 +445,8 @@ class WorkflowEditorDialog(QDialog):
                 widget=MeasurementNameEditor(value)
             elif field.key == "prefix" and node["action"] in {"analyzer_screenshot", "analyzer_read_trace"}:
                 widget = FilenameTemplateEditor(value, symbols, labels)
+            elif node["action"] == "prompt" and field.key in {"dialog_title", "message"}:
+                widget = MessageTemplateEditor(value, symbols, labels, multiline=field.key == "message")
             elif field.key == "condition":
                 widget = ConditionEditor(str(value), symbols, labels, inputs)
             elif field.key == "parameters" and node["action"] in {"sample", "result"}:
@@ -456,7 +461,7 @@ class WorkflowEditorDialog(QDialog):
             elif field.kind == "bool":
                 widget = ValueEditor(value, symbols, labels, inputs, expected="boolean", storage="boolean")
             elif field.kind == "choice":
-                if field.key == "kind":
+                if field.key == "kind" or (node["action"], field.key) == ("analyzer_frequency_point", "mode"):
                     widget = ScrollSafeComboBox()
                     for label,data in field.choices: widget.addItem(label,data)
                     widget.setCurrentIndex(widget.findData(value))
@@ -469,6 +474,8 @@ class WorkflowEditorDialog(QDialog):
             elif field.kind == "commands":
                 widget = QPlainTextEdit(value if isinstance(value,str) else "\n".join(value))
                 widget.setMaximumHeight(120);widget.setPlaceholderText("AA 03 01 EE\nAA 03 02 EE")
+            elif field.kind == "serial_frame":
+                widget = SerialFrameEditor(value, symbols, labels, inputs)
             elif field.kind == "directory":
                 widget = DirectoryEditor(value)
             elif field.key == "source" and node["action"] == "for_table":
@@ -516,6 +523,11 @@ class WorkflowEditorDialog(QDialog):
             key = "save_csv" if node["action"] == "analyzer_read_trace" else "auto"
             self._fields[key].changed.connect(self._spectrum_visibility)
             self._spectrum_visibility()
+        if node["action"] == "analyzer_frequency_point":
+            mode = self._fields["mode"].currentData()
+            frequency = self._fields["frequency"]
+            self.form.setRowVisible(frequency, spectrum_field_active(node["action"], "frequency", mode))
+            self.form.labelForField(frequency).setText("相对当前 Marker 的频率偏移" if mode == "offset" else "指定频率")
 
     def _spectrum_visibility(self):
         kind = self._selected_node["action"]

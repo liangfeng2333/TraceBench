@@ -1,0 +1,27 @@
+name: 截图
+variables: {}
+steps:
+- action: group
+  label: 仪器准备
+  body:
+  - action: analyzer_screenshot
+    directory: ''
+    prefix: screenshot-{timestamp}
+    seconds: '15'
+    format: auto
+- action: result
+  expression: '0'
+  unit: ''
+  judgment: numeric
+  parameters: {}
+  metadata: {}
+  columns: {}
+max_steps: 10000
+timeout_seconds: 600
+schema_version: 3
+cleanup:
+- action: source_modulation
+  enabled: false
+- action: source_output
+  enabled: false
+- action: analyzer_spectrum

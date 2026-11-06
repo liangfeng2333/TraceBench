@@ -7,7 +7,7 @@ from unittest.mock import patch
 import yaml
 
 from autotesting.application.method_templates import builtin_methods, module_template
-from autotesting.application.workflow_modules import module_step, walk_nodes, workflow_columns
+from autotesting.application.workflow_modules import MODULES, module_step, walk_nodes, workflow_columns
 from autotesting.application.workflow_schema import new_action
 from autotesting.application.workflow_test_step import WorkflowTestStep, validate_workflow
 from autotesting.application.rf_test_steps import GainTestStep, TestExecutionContext, TestExecutionError
@@ -102,7 +102,7 @@ class FlowTemplateTest(unittest.TestCase):
                 self.assertEqual([], instruments.mock_calls)
 
     def test_six_portable_snapshots_run_without_calling_legacy_execute(self):
-        entries = builtin_methods()
+        entries = [entry for entry in builtin_methods() if entry['id'].removeprefix('builtin.') in dict((key, name) for name, key in MODULES)]
         with ExitStack() as stack:
             for entry in entries:
                 method = entry['id'].split('.', 1)[1]

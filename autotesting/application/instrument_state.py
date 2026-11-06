@@ -138,6 +138,9 @@ class _TrackedInstrument:
                     if name in self.TRACE_OPERATIONS | {"read_spectrum_trace"} and self.reason != "强制初始化":
                         # 用户明确操作当前迹线时继承仪器现状，避免首次访问预置掉参考线。
                         self.ready = True
+                    if name == "read_marker_frequency_hz":
+                        # 偏移以现场 Marker 为准，预置会清除基准。
+                        self.ready = True
                     # 截图必须保留仪器当前画面，不能为了首次访问先执行预置。
                     if not closing_output and name != "screenshot":
                         self._initialize()
@@ -206,7 +209,7 @@ class _TrackedInstrument:
                         self.cache.clear()
                         self.cache.update({"mode": mode, name: signature})
                         return True
-                    if name == "peak_marker":
+                    if name in {"peak_marker", "minimum_marker"}:
                         marker = args[0] if args else kwargs.get("marker", 1)
                         if self.cache.get(("marker", marker)) != "normal":
                             self.raw.reset_marker_mode(marker)
@@ -215,9 +218,9 @@ class _TrackedInstrument:
                     if name == "reset":
                         self.invalidate("仪器复位")
                         self.manager.test_session.suspend(self.raw)
-                    if name in {"delta_marker_at_offset", "noise_marker_at", "reset_marker_mode"}:
+                    if name in {"delta_marker_at_offset", "noise_marker_at", "reset_marker_mode", "frequency_marker_at"}:
                         marker = kwargs.get("marker", args[1] if len(args) > 1 else args[0] if name == "reset_marker_mode" and args else 1)
-                        self.cache[("marker", marker)] = "normal" if name == "reset_marker_mode" else name
+                        self.cache[("marker", marker)] = "normal" if name in {"reset_marker_mode", "frequency_marker_at"} else name
                     if name == "single_sweep":
                         self.cache.pop(("set_continuous_sweep", None), None)
                     return result

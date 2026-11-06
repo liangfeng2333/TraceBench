@@ -79,7 +79,16 @@ ACTIONS = {
         Field("mode", "统计方式", "choice", "average", (("最大值", "maximum"), ("最小值", "minimum"),
               ("平均值", "average"), ("极差", "range"), ("求和", "sum"))))),
     "wait": Action("等待", (Field("seconds", "等待秒数", default="0.2"),)),
+    "prompt": Action("弹窗提示", (
+        Field("dialog_title", "弹窗标题", "text", "操作提示"),
+        Field("message", "提示内容", "text", "请确认操作已完成，然后继续测试。"),
+    ), category="流程控制", description="显示多行提示，点击继续后执行后续步骤。标题和内容可插入流程参数、步骤结果及当前 PN 等变量。",
+        keywords=("弹窗", "提示", "消息", "确认", "变量", "人工操作")),
     "serial": Action("发送串口指令", (Field("commands", "十六进制指令（每行一条）", "commands", ""),)),
+    "serial_frame": Action("发送 HEX 帧（变量 + CRC）", (
+        Field("frame", "帧模板", "serial_frame", {"template": "", "fields": {}}),
+    ), description="用固定 HEX 字节和自定义字段组帧。字段可绑定流程数值、自动计算长度或生成 CRC。",
+        keywords=("串口", "报文", "帧长", "校验")),
     "source_frequency": Action("设置信号源频率", (Field("value", "频率（MHz）", default="1000"),)),
     "source_power": Action("设置信号源功率", (Field("value", "功率（dBm）", default="-40"),)),
     "source_output": Action("信号源输出开关", (Field("enabled", "开启 RF 输出", "bool", True),)),
@@ -136,7 +145,7 @@ for key in ("repeat", "for_range", "for_each", "for_table", "if", "break", "wait
     ACTIONS[key] = replace(ACTIONS[key], category="流程控制")
 for key in ("sample", "result", "require", "fail"):
     ACTIONS[key] = replace(ACTIONS[key], category="记录与判定")
-for key in ("serial", "scpi_write", "scpi_query"):
+for key in ("serial", "serial_frame", "scpi_write", "scpi_query"):
     ACTIONS[key] = replace(ACTIONS[key], category="通信与高级")
 for key in ("power_voltage", "power_output", "power_measure"):
     ACTIONS[key] = replace(ACTIONS[key], category="电源")
@@ -160,6 +169,13 @@ ACTIONS.pop("guard")
 TRACE_NUMBER = Field("trace", "迹线编号", default="1")
 REFRESH_WAIT = Field("seconds", "采集前等待刷新", default="0.2 + measurementDelay", unit="s")
 FREQUENCY_RESULT = Field("frequency_target", "保存频率（Hz）", "name", "frequencies")
+FREQUENCY_POINT_MODES = (("最大", "maximum"), ("最小", "minimum"), ("偏移", "offset"), ("指定频率", "fixed"))
+
+
+def spectrum_field_active(action, field, mode):
+    return (action, field) != ("analyzer_frequency_point", "frequency") or mode not in ("maximum", "minimum")
+
+
 SPECTRUM_ACTIONS = {
     "analyzer_trace_display": Action("迹线显示 / 隐藏", (TRACE_NUMBER,
         Field("enabled", "显示迹线", "bool", True)),
@@ -194,6 +210,13 @@ SPECTRUM_ACTIONS = {
         Field("auto", "自动扫描时间", "bool", True),
         Field("seconds", "手动扫描时间", default="0.1", unit="s"),
         Field("points", "扫描点数（2～20001）", default="1001"))),
+    "analyzer_frequency_point": Action("读取频点", (
+        Field("mode", "读取方式", "choice", "maximum", FREQUENCY_POINT_MODES),
+        Field("marker", "Marker 编号（1～12）", default="1"),
+        Field("frequency", "目标频率 / 偏移", default="0", unit="MHz"),
+        Field("target", "保存电平（dBm）", "name", "pointPower"),
+        Field("frequency_target", "保存频率（Hz）", "name", "pointFrequency")),
+        description="读取最大、最小、指定频率或相对当前 Marker 频率偏移的频点，输出频率和电平。"),
     "analyzer_near_peak": Action("读取指定频率附近的峰值", (
         Field("frequency", "目标频率", default="1400", unit="MHz"),
         Field("width", "搜索窗口总宽度", default="1", unit="MHz"),
@@ -261,6 +284,8 @@ def action_summary(node):
         return node["label"]
     values = []
     for field in ACTIONS[node["action"]].fields:
+        if not spectrum_field_active(node["action"], field.key, node.get("mode")):
+            continue
         value = node.get(field.key, field.default)
         if field.kind == "bool":
             value = "开启" if value else "关闭"
@@ -268,6 +293,8 @@ def action_summary(node):
             value = next((label for label, data in field.choices if data == value), value)
         elif field.kind == "mapping":
             value = f"{len(value)} 项" if isinstance(value, dict) else "待校验"
+        elif field.kind == "serial_frame":
+            value = (value.get("template") or "待配置") if isinstance(value, dict) else "待配置"
         if not field.advanced and field.key not in {"metadata", "columns", "index", "labels", "target"}:
             values.append(f"{field.label}: {str(value)[:55]}" + (f" {field.unit}" if field.unit else ""))
     return "；".join(values).replace("\n", " ")

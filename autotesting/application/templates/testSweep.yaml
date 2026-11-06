@@ -1,0 +1,104 @@
+name: 扫频
+variables: {}
+steps:
+- action: group
+  label: 仪器准备
+  body:
+  - action: source_preset
+    seconds: '0.8'
+  - action: analyzer_preset
+    seconds: '0.8'
+  - action: wait
+    seconds: 0.2 + measurementDelay
+  - action: source_sweep
+    start: istart
+    stop: istop
+    power: ilevel
+    points: ipoint
+    dwell: ms
+    spacing: LIN
+    continuous: true
+    start_immediately: true
+  - action: analyzer_scale
+    value: scale
+  - action: analyzer_offset
+    value: analyzerOffset + frontAttenuation
+  - action: analyzer_reference
+    value: rlevel
+  - action: analyzer_frequency_range
+    start: ostart
+    stop: ostop
+  - action: analyzer_trace_mode
+    trace: trace
+    mode: MAXH
+    count: '10'
+    clear: true
+  - action: analyzer_continuous
+    enabled: true
+- action: result
+  expression: '0'
+  unit: ''
+  judgment: numeric
+  parameters: {}
+  metadata: {}
+  columns: {}
+max_steps: 10000
+timeout_seconds: 600
+schema_version: 3
+cleanup:
+- action: source_modulation
+  enabled: false
+- action: source_output
+  enabled: false
+- action: analyzer_spectrum
+inputs:
+- name: istart
+  label: 输入起始频率
+  type: number
+  default: 10700
+  unit: MHz
+- name: istop
+  label: 输入终止频率
+  type: number
+  default: 11700
+  unit: MHz
+- name: ostart
+  label: 输出起始频率
+  type: number
+  default: 950
+  unit: MHz
+- name: ostop
+  label: 输出终止频率
+  type: number
+  default: 1950
+  unit: MHz
+- name: ilevel
+  label: 输入功率
+  type: number
+  default: -60
+  unit: dBm
+- name: rlevel
+  label: 参考电平
+  type: number
+  default: 0
+  unit: dBm
+- name: scale
+  label: 参考Scale
+  type: number
+  default: 2
+  unit: dB/div
+- name: ipoint
+  label: 输入扫频点数
+  type: number
+  default: 301
+  unit: ''
+- name: ms
+  label: 扫频点持续时间
+  type: number
+  default: 0.01
+  unit: s
+- name: trace
+  label: Trace线号
+  type: number
+  default: 1
+  unit: ''

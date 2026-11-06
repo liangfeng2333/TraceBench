@@ -6,7 +6,7 @@ import time
 from typing import Callable, List, Optional
 
 from drivers.pyvisa_connector import VisaResource
-from drivers.spectrum_analysis import SpectrumAnalysisMixin
+from drivers.spectrum_analysis import SpectrumAnalysisMixin, integer_parameter
 from drivers.scpi_instrument import (
     InstrumentDriverError,
     InstrumentIdentity,
@@ -198,13 +198,52 @@ class KeysightN9020A(SpectrumAnalysisMixin, ScpiInstrument):
                 raise InstrumentDriverError(f"N9020A 单次扫频未完成: {response}")
 
     def peak_marker(self, marker: int = 1) -> SpectrumMarker:
+        return self._search_marker(marker, "MAX")
+
+    def minimum_marker(self, marker: int = 1) -> SpectrumMarker:
+        return self._search_marker(marker, "MIN")
+
+    def _search_marker(self, marker: int, search: str) -> SpectrumMarker:
         marker_number = self._validate_marker(marker)
         with self._io_lock:
             self.write(f"CALC:MARK{marker_number}:STAT ON")
-            self.write(f"CALC:MARK{marker_number}:MAX")
-            frequency = self.query_float(f"CALC:MARK{marker_number}:X?")
-            amplitude = self.query_float(f"CALC:MARK{marker_number}:Y?")
-        return SpectrumMarker(frequency, amplitude)
+            self.write(f"CALC:MARK{marker_number}:{search}")
+            return self._read_marker(marker_number)
+
+    def _read_marker(self, marker: int) -> SpectrumMarker:
+        return SpectrumMarker(self.query_float(f"CALC:MARK{marker}:X?"), self.query_float(f"CALC:MARK{marker}:Y?"))
+
+    def read_marker_frequency_hz(self, marker: int = 1) -> float:
+        """读取现有标记的绝对频率。Delta 模式的 X 值需要加上参考标记的频率。"""
+        marker_number = self._validate_marker(marker)
+        visited = set()
+        frequency = 0.0
+        with self._io_lock:
+            while marker_number not in visited:
+                visited.add(marker_number)
+                prefix = f"CALC:MARK{marker_number}"
+                mode = self.query(f"{prefix}:MODE?").upper()
+                if not mode.startswith(("POS", "FIX", "DELT")):
+                    raise InstrumentDriverError(f"Marker {marker_number} 没有可用的频率，请先设置标记（模式 {mode}）")
+                frequency += self.query_float(f"{prefix}:X?")
+                if not mode.startswith("DELT"):
+                    return require_range("当前 Marker 绝对频率(Hz)", frequency, 10, 50e9)
+                marker_number = integer_parameter("参考 Marker 编号", self.query_float(f"{prefix}:REF?"), 1, 12)
+        raise InstrumentDriverError("Delta Marker 的参考标记形成循环，无法确定绝对频率")
+
+    def frequency_marker_at(self, frequency_hz: float, marker: int = 1) -> SpectrumMarker:
+        """将标记移到扫描范围内的绝对频率，并读回实际频率和电平。"""
+        marker_number = self._validate_marker(marker)
+        frequency = require_range("Marker 目标频率(Hz)", frequency_hz, 10, 50e9)
+        with self._io_lock:
+            start = self.query_float("SENS:FREQ:STAR?")
+            stop = self.query_float("SENS:FREQ:STOP?")
+            if not start < stop or not start <= frequency <= stop:
+                raise InstrumentDriverError(f"目标频率 {frequency:g} Hz 须位于当前非零扫描范围 {start:g}～{stop:g} Hz 内")
+            self.reset_marker_mode(marker_number)
+            self.write(f"CALC:MARK{marker_number}:MODE POS")
+            self.write(f"CALC:MARK{marker_number}:X {format_number(frequency)} HZ")
+            return self._read_marker(marker_number)
 
     def reset_marker_mode(self, marker: int = 1) -> None:
         """退出 Delta 等 Marker 模式，恢复普通峰值搜索。"""

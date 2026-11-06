@@ -56,5 +56,5 @@ def execute_template(item, context, method):
             node["parameters"] = thresholds
     selected = TestItem(item.item_id, {"name": item.name, "steps": "testWorkflowSteps",
         "Workflow": workflow, "WorkflowInputs": values})
-    result = WorkflowTestStep().execute(selected, context, inherit_measurement_delay=True)
+    result = WorkflowTestStep().execute(selected, context)
     return replace(result, step_name=item.step)

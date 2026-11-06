@@ -16,9 +16,13 @@ from autotesting.application.workflow_expressions import (
     Expression, FUNCTIONS, MAX_LIST_LENGTH, UNKNOWN, TEMPLATE_VARIABLE, ValueType, checked_value, merge_types, numeric,
     render_template, require_type, validate_template, value_type, variable_name,
 )
-from autotesting.application.workflow_schema import ACTIONS, LOOP_ACTIONS, SPECIAL_INSTRUMENT_ACTIONS, expression_kind
+from autotesting.application.workflow_schema import ACTIONS, LOOP_ACTIONS, SPECIAL_INSTRUMENT_ACTIONS, expression_kind, spectrum_field_active
+from autotesting.application.workflow_serial_frame import compile_frame
 from autotesting.application.workflow_spectrum import execute_spectrum, spectrum_outputs, validate_spectrum_values
-from autotesting.application.workflow_text import RUNTIME_TEXT_DEFAULTS, runtime_text_values, validate_filename_template
+from autotesting.application.workflow_text import (
+    RUNTIME_TEXT_DEFAULTS, runtime_text_values, validate_filename_template,
+    validate_message_template, render_message_template,
+)
 from autotesting.application.workflow_inputs import resolve_inputs
 from autotesting.application.workflow_primitives import primitive_action, bounds
 from autotesting.application.workflow_instruments import INSTRUMENT_STEPS, READINGS, execute_instrument
@@ -101,6 +105,8 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                         continue
                     if field.key not in node:
                         raise ConfigurationError(f"缺少参数: {field.label}")
+                    if not spectrum_field_active(kind, field.key, node.get("mode")):
+                        continue
                     value = node[field.key]
                     if field.kind == "expression":
                         info = Expression(value, known).infer(known)
@@ -136,13 +142,20 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                     elif field.kind == "commands":
                         if not parse_serial_commands(value):
                             raise ConfigurationError("请填写至少一条串口指令")
+                    elif field.kind == "serial_frame":
+                        compile_frame(value, known)
                     elif field.kind == "mapping":
                         mapping = parameter_mapping(value)
                         for source in bindings(mapping):
                             Expression(source, known).infer(known)
+                if kind == "prompt":
+                    validate_message_template(node["dialog_title"], known)
+                    validate_message_template(node["message"], known)
                 if kind in SPECIAL_INSTRUMENT_ACTIONS:
                     constants = {key: info.constant for key, info in expressions.items() if info.constant is not UNKNOWN}
                     constants.update({field.key: node[field.key] for field in spec.fields if field.kind in {"text", "directory"}})
+                    if kind == "analyzer_frequency_point":
+                        constants["mode"] = node["mode"]
                     validate_spectrum_values(kind, constants)
                     if "prefix" in node:
                         validate_filename_template(node["prefix"], known)
@@ -423,7 +436,7 @@ class WorkflowTestStep:
                 raise ConfigurationError("输出模块完整结果时，请在模块参数或流程输入中设置合格门限")
             _numeric_bounds(parameters, "maximum")
 
-    def execute(self, item, context, *, inherit_measurement_delay=False):
+    def execute(self, item, context):
         try:
             self.validate(item)
         except ConfigurationError as exc:
@@ -431,7 +444,7 @@ class WorkflowTestStep:
         if context.run_started_at is None:
             context = replace(context, run_started_at=datetime.now())
         runner = _WorkflowRunner(item.parameters["Workflow"], context, item.parameters.get("WorkflowInputs"),
-                                 item=item, inherit_measurement_delay=inherit_measurement_delay)
+                                 item=item)
         runner.method_reference = deepcopy(item.parameters.get("WorkflowMethod"))
         try:
             value, unit = runner.execute()
@@ -470,14 +483,14 @@ class WorkflowTestStep:
 
 
 class _WorkflowRunner:
-    def __init__(self, workflow, context, input_values=None, *, item=None, inherit_measurement_delay=False):
+    def __init__(self, workflow, context, input_values=None, *, item=None):
         self.workflow = workflow
         self.context = context
         self.item = item
         self.inputs = resolve_inputs(workflow, input_values)
         self.variables = {"analyzerOffset": context.analyzer_amplitude_offset_db,
             "frontAttenuation": context.front_attenuation_db,
-            "measurementDelay": context.measurement_delay_seconds if inherit_measurement_delay else 0,
+            "measurementDelay": context.measurement_delay_seconds,
             **runtime_text_values(item, context.pn, context.run_started_at),
             **deepcopy(self.inputs), **deepcopy(workflow.get("variables", {}))}
         self.started = time.monotonic()
@@ -619,7 +632,7 @@ class _WorkflowRunner:
                       "elapsed_seconds": time.monotonic() - self.started,
                       "loops": dict(self.loops), "status": "running", "detail": ""}
             self.trace.append(record)
-            self.report(force=kind in {"wait", "serial", "module", "preset", *INSTRUMENT_STEPS} or kind.startswith(("source_", "analyzer_", "power_", "scpi_")))
+            self.report(force=kind in {"wait", "prompt", "serial", "serial_frame", "module", "preset", *INSTRUMENT_STEPS} or kind.startswith(("source_", "analyzer_", "power_", "scpi_")))
             logger.info("流程 %s 步骤 %s: %s", self.workflow["name"], path, record["label"])
             try:
                 self.action(node, path, record)
@@ -634,7 +647,8 @@ class _WorkflowRunner:
                 record["status"] = "cancelled"
                 raise
             except Exception as exc:
-                record.update(status="error", detail=str(exc))
+                detail = f"{exc}｜{record['detail']}" if kind == "serial_frame" and record["detail"] else str(exc)
+                record.update(status="error", detail=detail)
                 raise TestExecutionError(f"流程步骤 {path}（{record['label']}）: {exc}") from exc
 
     def action(self, node, path, record):
@@ -695,6 +709,14 @@ class _WorkflowRunner:
                      "range": lambda v: max(v) - min(v), "sum": sum}[mode](values)
             self.variables[node["target"]] = checked_value(value)
             record["detail"] = f"{node['target']} = {value}（{len(values)} 项）"
+        elif kind == "prompt":
+            title = render_message_template(node["dialog_title"], self.variables, self.workflow.get("inputs", []))
+            message = render_message_template(node["message"], self.variables, self.workflow.get("inputs", []))
+            if self.context.workflow_prompt is None:
+                raise TestExecutionError("当前执行环境未配置弹窗提示界面")
+            record["detail"] = f"{title}：{message}"
+            self.context.workflow_prompt.show_prompt(title, message, check_cancelled=self.check)
+            record["detail"] += "（已确认）"
         elif kind == "wait":
             seconds = self.number(node, "seconds")
             if seconds < 0:
@@ -708,6 +730,13 @@ class _WorkflowRunner:
             commands = parse_serial_commands(node["commands"])
             self.context.send_serial_commands(commands)
             record["detail"] = "；".join(command.hex(" ").upper() for command in commands)
+        elif kind == "serial_frame":
+            plan = compile_frame(node["frame"], {name: ValueType("unknown") for name in self.variables})
+            payload, fields = plan.render(self.variables)
+            details = f"HEX {payload.hex(' ').upper()}" + (f"｜{fields}" if fields else "")
+            record["detail"] = f"待发送 {details}"
+            self.context.send_serial_commands((payload,), require_open=True)
+            record["detail"] = f"已发送 {details}"
         elif kind == "fail":
             message = node["message"] or "流程标记不合格"
             if message not in self.failures:
@@ -772,7 +801,7 @@ class _WorkflowRunner:
             record["detail"] = f"{point.name} = {point.value} {point.unit}"
             self.report()
         context = replace(self.context, results_by_id={**self.context.results_by_id, **self.module_results},
-                          measurement_delay_seconds=0.0, sleep=wait, deadline=self.deadline, on_measurement=measured)
+                          sleep=wait, deadline=self.deadline, on_measurement=measured)
         completed = False
         try:
             sampler.start()

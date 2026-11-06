@@ -2,8 +2,19 @@
 
 import hashlib
 import json
+from copy import deepcopy
+from functools import lru_cache
 
 from autotesting.application.workflow_modules import MODULES
+
+
+DEFAULT_METHOD_VERSION = 1
+DEFAULT_METHODS = MODULES + (
+    ("P1dB", "testP1dB"),
+    ("扫频", "testSweep"),
+    ("保存曲线", "testSaveSpectrum"),
+    ("截图", "testScreenshot"),
+)
 
 
 def workflow_digest(workflow):
@@ -12,17 +23,23 @@ def workflow_digest(workflow):
 
 def module_template(method):
     """返回独立的流程快照；六种算法本体保存在随包分发的 YAML 中。"""
+    return deepcopy(_load_template(method))
+
+
+@lru_cache(maxsize=16)
+def _load_template(method):
     from importlib.resources import files
     import yaml
-    if method not in {key for _, key in MODULES}:
+    if method not in {key for _, key in DEFAULT_METHODS}:
         raise ValueError(f"未知测试方法: {method}")
     resource = files("autotesting.application").joinpath("templates").joinpath(method + ".yaml")
     return yaml.safe_load(resource.read_text(encoding="utf-8"))
 
 
 def builtin_methods():
-    return [{"id": "builtin." + method, "name": name, "version": 3, "workflow": module_template(method), "builtin": True}
-            for name, method in MODULES]
+    return [{"id": "builtin." + method, "name": name, "version": DEFAULT_METHOD_VERSION,
+             "workflow": module_template(method), "builtin": True}
+            for name, method in DEFAULT_METHODS]
 
 
 def validate_method_reference(parameters):

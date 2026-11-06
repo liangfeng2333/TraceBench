@@ -15,7 +15,7 @@ from drivers.spectrum_analysis import find_trace_peaks, strongest_in_window, val
 
 def spectrum_outputs(node):
     kind = node["action"]
-    if kind == "analyzer_near_peak":
+    if kind in {"analyzer_near_peak", "analyzer_frequency_point"}:
         return {"target": "number", "frequency_target": "number"}
     if kind in {"analyzer_find_peaks", "analyzer_read_trace"}:
         return {"target": "list", "frequency_target": "list"}
@@ -67,6 +67,12 @@ def validate_spectrum_values(kind, values):
     if kind == "analyzer_near_peak":
         bounded("frequency", 0.00001, 50000)
         bounded("width", 0.000001, 50000)
+    if kind == "analyzer_frequency_point":
+        bounded("marker", 1, 12, True)
+        if values["mode"] == "fixed":
+            bounded("frequency", 0.00001, 50000)
+        elif values["mode"] == "offset":
+            bounded("frequency", -50000, 50000)
     if kind == "analyzer_find_peaks":
         bounded("separation", 0, 50000)
         bounded("threshold", -300, 100)
@@ -113,11 +119,11 @@ def _save_artifact(runner, node, extension, write):
 
 
 def execute_spectrum(runner, node, record):
-    from autotesting.application.workflow_schema import ACTIONS
+    from autotesting.application.workflow_schema import ACTIONS, FREQUENCY_POINT_MODES, spectrum_field_active
 
     kind = node["action"]
     values = {field.key: runner.evaluate(node, field.key) if field.kind == "expression" else node.get(field.key, field.default)
-              for field in ACTIONS[kind].fields}
+              for field in ACTIONS[kind].fields if spectrum_field_active(kind, field.key, node.get("mode"))}
     validate_spectrum_values(kind, values)
     if "prefix" in values:
         render_filename_prefix(values["prefix"], runner.variables, runner.workflow.get("inputs", []))
@@ -161,6 +167,23 @@ def execute_spectrum(runner, node, record):
         screenshot = device.screenshot(timeout_seconds=timeout, image_format=values["format"])
         path = _save_artifact(runner, node, screenshot.extension, lambda stream: stream.write(screenshot.data))
         record["detail"] = f"截图已保存到电脑: {path}"
+    elif kind == "analyzer_frequency_point":
+        mode = values["mode"]
+        marker = int(values["marker"])
+        base_hz = device.read_marker_frequency_hz(marker) if mode == "offset" else 0
+        device.set_amplitude_offset_db(runner.context.analyzer_amplitude_offset_db)
+        if mode == "maximum":
+            point = device.peak_marker(marker)
+        elif mode == "minimum":
+            point = device.minimum_marker(marker)
+        else:
+            point = device.frequency_marker_at(base_hz + values["frequency"] * 1e6, marker)
+        frequency, level = numeric(point.frequency_hz), numeric(point.amplitude_dbm)
+        runner.variables.update({node["target"]: level, node["frequency_target"]: frequency})
+        label = next(label for label, key in FREQUENCY_POINT_MODES if key == mode)
+        record["detail"] = f"Marker {marker} {label}，{frequency:.12g} Hz，{level:g} dBm"
+        if mode == "offset":
+            record["detail"] += f"（基准 {base_hz:.12g} Hz，偏移 {values['frequency']:+g} MHz）"
     else:
         # 连续扫描 + 可取消的刷新等待，不触发单次扫描或清除最大保持结果。
         if kind != "analyzer_read_trace":

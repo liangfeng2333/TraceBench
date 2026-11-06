@@ -1,0 +1,122 @@
+cleanup:
+- action: source_modulation
+  enabled: false
+- action: source_output
+  enabled: false
+- action: analyzer_spectrum
+inputs:
+- name: inFreq
+  label: 输入频率
+  type: number
+  default: 10700
+  unit: MHz
+- name: outFreq
+  label: 输出频率
+  type: number
+  default: 950
+  unit: MHz
+- name: startInPower
+  label: 起始输入功率
+  type: number
+  default: -60
+  unit: dBm
+- name: stopInPower
+  label: 终止输入功率
+  type: number
+  default: -30
+  unit: dBm
+- name: stopOutPower
+  label: 终止输出功率
+  type: number
+  default: 5
+  unit: dBm
+- name: forcePush
+  label: 始终推满
+  type: boolean
+  default: false
+  unit: ''
+- choices:
+  - label: 选项
+    value: 0
+  name: idealValue
+  label: 预期值
+  type: number
+  default: 0
+  unit: ''
+max_steps: 10000
+name: P1dB
+schema_version: 3
+steps:
+- action: group
+  body:
+  - action: source_preset
+    seconds: '0.8'
+  - action: analyzer_preset
+    seconds: '0.8'
+  label: 仪器准备
+- action: group
+  body:
+  - action: source_cw
+    frequency: inFreq
+    power: startInPower
+  - action: source_output
+    enabled: true
+  - action: analyzer_frequency
+    value: outFreq
+  - action: analyzer_span
+    value: '5'
+  - action: analyzer_reference
+    value: stopOutPower+5
+  - action: analyzer_offset
+    value: analyzerOffset
+  - action: wait
+    seconds: 0.2+measurementDelay
+  - action: repeat
+    body:
+    - action: set
+      expression: startInPower + index_41aa810e08
+      target: value_b7b045fcd1
+      title: 当前功率
+    - action: source_power
+      value: value_b7b045fcd1
+    - action: wait
+      seconds: '0.1'
+    - action: analyzer_peak
+      frequency_target: frequency_29fc897232
+      target: cv1
+      title: 第一次采集
+    - action: source_power
+      value: value_b7b045fcd1 + 10
+    - action: wait
+      seconds: '0.1'
+    - action: analyzer_peak
+      frequency_target: frequency_1bbb1325f8
+      target: cv2
+      title: 第二次采集
+    - action: if
+      condition: (cv2 - cv1 <= 9)
+      else: []
+      then:
+      - action: set
+        expression: cv2
+        target: finP1dB
+        title: P1dB
+      - action: break
+    count: stopInPower- startInPower
+    variable: index_41aa810e08
+  label: 步进
+- action: result
+  columns: {}
+  expression: finP1dB
+  judgment: numeric
+  metadata: {}
+  parameters:
+    mode: minimum
+    minimum: ${idealValue}
+    maximum: 0
+  unit: dBm
+timeout_seconds: 600
+variables:
+  finP1dB: 0
+  cv1: 0
+  cv2: 0

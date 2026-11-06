@@ -137,7 +137,7 @@ class MethodLibraryWidgetTest(MethodLibraryTestCase):
         self.assertEqual([], self.users())
         self.assertEqual(0, manager.method_list.count())
         self.assertFalse(manager.delete_button.isEnabled())
-        self.assertEqual(6, len(self.library.entries()))
+        self.assertEqual(10, len(self.library.entries()))
 
     def test_delete_refreshes_dropdown_preserves_draft_and_reopens_deleted_project_snapshot(self):
         first = self.library.publish(flow([action("output", expression="7")]))

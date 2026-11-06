@@ -1,4 +1,4 @@
-"""公共运行字段及受限文件名模板；不执行表达式或访问对象属性。"""
+"""公共运行字段、提示文本及受限文件名模板；不执行表达式或访问对象属性。"""
 
 import re
 from datetime import datetime
@@ -10,6 +10,61 @@ from autotesting.domain.models import ConfigurationError
 RUNTIME_TEXT_DEFAULTS = {"timestamp": "20000101_000000_000000", "date": "20000101", "time": "000000",
                          "PN": "", "item_id": "", "item_name": ""}
 INVALID_FILENAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def message_parts(template):
+    if not isinstance(template, str) or not template.strip() or len(template) > 4096:
+        raise ConfigurationError("弹窗提示文本需为 1～4096 个字符")
+    try:
+        parts = list(Formatter().parse(template))
+    except ValueError as exc:
+        raise ConfigurationError(f"提示文本括号不匹配: {exc}") from exc
+    for _literal, name, spec, conversion in parts:
+        if name is None:
+            continue
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", name) or conversion:
+            raise ConfigurationError("提示变量请使用 {变量名}，不支持属性、索引或类型转换")
+        if spec and spec != "label" and not re.fullmatch(r"(?:0?[1-9]\d?)?(?:\.(?:[0-9]|1[0-2]))?[fFgGeEd]", spec):
+            raise ConfigurationError("提示数值格式可用 .3f、04d 等，精度最多 12 位；选项名称使用 :label")
+    return parts
+
+
+def validate_message_template(template, known):
+    for _literal, name, spec, _conversion in message_parts(template):
+        if name is None:
+            continue
+        if name not in known:
+            raise ConfigurationError(f"提示文本引用未定义变量: {name}")
+        kind = known[name].kind
+        if kind not in {"number", "boolean", "text", "unknown"}:
+            raise ConfigurationError("提示文本只能引用单个数值、布尔值或文本，列表请先取单个值")
+        if spec and spec != "label" and kind not in {"number", "unknown"}:
+            raise ConfigurationError("提示文本的数值格式只能用于数值变量")
+
+
+def render_message_template(template, variables, inputs=()):
+    result = []
+    for literal, name, spec, _conversion in message_parts(template):
+        result.append(literal)
+        if name is None:
+            continue
+        if name not in variables:
+            raise ConfigurationError(f"提示文本引用未定义变量: {name}")
+        value = variables[name]
+        if not isinstance(value, (str, int, float, bool)):
+            raise ConfigurationError("提示文本只能引用单个数值、布尔值或文本")
+        if spec == "label":
+            choices = next((entry.get("choices", []) for entry in inputs if entry["name"] == name), [])
+            value = next((entry["label"] for entry in choices if entry["value"] == value), str(value))
+            spec = ""
+        try:
+            result.append(format(value, spec))
+        except (TypeError, ValueError) as exc:
+            raise ConfigurationError(f"提示变量 {name} 的格式无效: {exc}") from exc
+    message = "".join(result)
+    if not message.strip() or len(message) > 16384:
+        raise ConfigurationError("展开后的提示文本需为 1～16384 个字符")
+    return message
 
 
 def runtime_text_values(item=None, pn="", started=None):

@@ -25,7 +25,7 @@ from autotesting.application.rf_test_steps import (
 from autotesting.application.power_sampling import PowerSampler
 from autotesting.application.instrument_state import InstrumentStateManager
 from autotesting.application.workflow_modules import workflow_dependencies
-from autotesting.application.ports import SerialCommandSender
+from autotesting.application.ports import SerialCommandSender, WorkflowPrompt
 from autotesting.domain.models import ConfigurationError, PowerControl, ProjectConfig, TestItem, parse_serial_commands
 from autotesting.domain.test_results import TestResult, TestStatus
 
@@ -53,6 +53,7 @@ class TestExecutionService:
         self._sleep = sleep
         self._is_cancelled = is_cancelled
         self._serial_command_sender = serial_command_sender
+        self._workflow_prompt: Optional[WorkflowPrompt] = None
         self._cancel_event = Event()
         self._analyzer_amplitude_offset_db = 0.0
         self._front_attenuation_db = 0.0
@@ -83,6 +84,9 @@ class TestExecutionService:
     def request_cancel(self) -> None:
         """可由界面线程调用，唤醒正在等待的测试线程。"""
         self._cancel_event.set()
+
+    def set_workflow_prompt(self, prompt: WorkflowPrompt) -> None:
+        self._workflow_prompt = prompt
 
     def reset_cancellation(self) -> None:
         """只在上一任务完成、准备启动下一轮时重置。"""
@@ -295,6 +299,7 @@ class TestExecutionService:
             "is_cancelled": self._cancelled,
             "serial_command_sender": self._serial_command_sender,
             "on_workflow_event": on_workflow_event,
+            "workflow_prompt": self._workflow_prompt,
             "pn": str(pn),
             "run_started_at": datetime.now(),
         }

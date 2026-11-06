@@ -1,0 +1,30 @@
+name: 保存曲线
+variables: {}
+steps:
+- action: group
+  label: 仪器准备
+  body:
+  - action: analyzer_read_trace
+    trace: '1'
+    seconds: 0.2 + measurementDelay
+    target: value_6dc9841598
+    frequency_target: frequency_6dc9841598
+    save_csv: false
+    directory: ''
+    prefix: spectrum
+- action: result
+  expression: '0'
+  unit: ''
+  judgment: numeric
+  parameters: {}
+  metadata: {}
+  columns: {}
+max_steps: 10000
+timeout_seconds: 600
+schema_version: 3
+cleanup:
+- action: source_modulation
+  enabled: false
+- action: source_output
+  enabled: false
+- action: analyzer_spectrum

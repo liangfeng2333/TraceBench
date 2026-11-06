@@ -10,9 +10,17 @@ from autotesting.domain.test_data import (
 
 
 class SerialCommandSender(Protocol):
-    """使用主窗口已打开的串口，按顺序发送原始字节；未打开时直接返回。"""
+    """通过主窗口的串口按顺序发送原始字节。"""
 
-    def send_commands(self, commands: Sequence[bytes], *, is_cancelled: Callable[[], bool]) -> None:
+    def send_commands(self, commands: Sequence[bytes], *, is_cancelled: Callable[[], bool],
+                      require_open: bool = False) -> None:
+        ...
+
+
+class WorkflowPrompt(Protocol):
+    """在界面显示提示，等待确认；等待期间检查取消和流程超时。"""
+
+    def show_prompt(self, title: str, message: str, *, check_cancelled: Callable[[], None]) -> None:
         ...
 
 

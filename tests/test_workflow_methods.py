@@ -55,11 +55,22 @@ class WorkflowMethodTest(unittest.TestCase):
         # 固定样本来自迁移前的六个算法，避免与兼容入口自我比较。
         original = json.loads((Path(__file__).parent / "fixtures/method_results.json").read_text(encoding="utf-8"))
         for entry in builtin_methods():
+            if entry["id"].removeprefix("builtin.") not in original:
+                continue
             with self.subTest(method=entry["name"]):
                 workflow = entry["workflow"]
                 direct = original[entry["id"].removeprefix("builtin.")]
                 actual = WorkflowTestStep().execute(item(workflow, name="measurement"), TestExecutionContext(provider(),
                     results_by_id=previous_results(), sleep=lambda _: None))
+                if entry["id"] == "builtin.testIMDSteps":
+                    # 首发使用自定义 IMD3：单边上限判定，取代旧版双边阈值。
+                    direct = deepcopy(direct)
+                    direct["status"] = "passed"
+                    direct["expected"] = -35.0
+                    direct["measurements"][-1]["passed"] = True
+                    direct["measurements"][-1]["limit"] = -35.0
+                    direct["measurements"][-1]["metadata"]["minimum"] = None
+                    direct["metadata"]["target_output_dbm"] = 20
                 self.assertEqual((direct["value"], direct["status"], direct["expected"], direct["unit"]),
                                  (actual.value, actual.status, actual.expected, actual.unit))
                 from dataclasses import asdict

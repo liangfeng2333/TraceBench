@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, Mapping, MutableMapping, Optional,
 
 from autotesting.domain.models import TestItem
 from autotesting.domain.test_results import MeasurementPoint, TestResult, TestStatus
-from autotesting.application.ports import SerialCommandSender
+from autotesting.application.ports import SerialCommandSender, WorkflowPrompt
 
 
 MHZ = 1_000_000.0
@@ -105,6 +105,12 @@ class SpectrumAnalyzer(Protocol):
 
     def peak_marker(self, marker: int = 1): ...
 
+    def minimum_marker(self, marker: int = 1): ...
+
+    def read_marker_frequency_hz(self, marker: int = 1) -> float: ...
+
+    def frequency_marker_at(self, frequency_hz: float, marker: int = 1): ...
+
     def delta_marker_at_offset(self, offset_hz: float, marker: int = 1) -> float: ...
 
     def reset_marker_mode(self, marker: int = 1) -> None: ...
@@ -191,6 +197,7 @@ class TestExecutionContext:
     front_attenuation_db: float = 0.0
     pn: str = ""
     run_started_at: Optional[datetime] = None
+    workflow_prompt: Optional[WorkflowPrompt] = None
 
     def record_measurement(self, point):
         if self.on_measurement is not None:
@@ -220,11 +227,14 @@ class TestExecutionContext:
         if self.deadline is not None and time.monotonic() >= self.deadline:
             raise TestExecutionError("流程执行超时")
 
-    def send_serial_commands(self, commands: Sequence[bytes]) -> None:
+    def send_serial_commands(self, commands: Sequence[bytes], *, require_open: bool = False) -> None:
         self.check_cancelled()
+        if require_open and self.serial_command_sender is None:
+            raise TestExecutionError("串口未连接，请在主窗口打开串口")
         if self.serial_command_sender is not None:
             try:
-                self.serial_command_sender.send_commands(commands, is_cancelled=self.is_cancelled)
+                options = {"require_open": True} if require_open else {}
+                self.serial_command_sender.send_commands(commands, is_cancelled=self.is_cancelled, **options)
             except Exception:
                 self.check_cancelled()
                 raise

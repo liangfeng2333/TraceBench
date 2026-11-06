@@ -242,6 +242,66 @@ class SpectrumWorkflowTest(unittest.TestCase):
         provider = SimpleNamespace(spectrum_analyzer=lambda: analyzer)
         return TestExecutionContext(provider, sleep=lambda seconds: None, **kwargs)
 
+    def test_frequency_point_maximum_minimum_and_fixed(self):
+        for mode, expected_command in (("maximum", "CALC:MARK1:MAX"), ("minimum", "CALC:MARK1:MIN"),
+                                       ("fixed", "CALC:MARK1:X 1500000000 HZ")):
+            with self.subTest(mode=mode):
+                visa = resource()
+                visa.responses.update({"CALC:MARK1:X?": "1500000010", "CALC:MARK1:Y?": "-32.5"})
+                step = action("analyzer_frequency_point", mode=mode,
+                              frequency="1500" if mode == "fixed" else "unused_variable")
+                workflow = flow([step, action("result", expression="pointPower")], cleanup=[])
+                result = WorkflowTestStep().execute(item(workflow), self.context(visa, analyzer_amplitude_offset_db=5))
+                self.assertIn(expected_command, visa.writes)
+                self.assertIn("DISP:WIND:TRAC:Y:RLEV:OFFS 5 DB", visa.writes)
+                self.assertEqual(1500000010, result.metadata["workflow_variables"]["pointFrequency"])
+                self.assertEqual(-32.5, result.value)
+
+    def test_frequency_point_offset_preserves_existing_marker_and_resolves_delta_reference(self):
+        for mode in ("POS", "DELT", "OFF"):
+            with self.subTest(mode=mode):
+                visa = resource()
+                visa.responses.update({
+                    "CALC:MARK2:MODE?": mode, "CALC:MARK2:X?": "-1000000" if mode == "DELT" else "1499000000",
+                    "CALC:MARK2:REF?": "3", "CALC:MARK3:MODE?": "FIX", "CALC:MARK3:X?": "1500000000",
+                    "CALC:MARK2:Y?": "-40",
+                })
+                write = visa.write
+
+                def move_marker(command):
+                    if command == "CALC:MARK2:X 1494000000 HZ":
+                        visa.responses["CALC:MARK2:X?"] = "1494000000"
+                    return write(command)
+
+                analyzer = KeysightN9020A(visa)
+                state = InstrumentStateManager(SimpleNamespace(spectrum_analyzer=lambda: analyzer))
+                context = TestExecutionContext(state)
+                workflow = flow([action("analyzer_frequency_point", mode="offset", marker="2", frequency="-5"),
+                                 action("result", expression="pointFrequency")], cleanup=[])
+                with patch.object(visa, "write", side_effect=move_marker):
+                    if mode == "OFF":
+                        with self.assertRaisesRegex(TestExecutionError, "请先设置标记"):
+                            WorkflowTestStep().execute(item(workflow), context)
+                        self.assertEqual([], visa.writes)
+                        continue
+                    result = WorkflowTestStep().execute(item(workflow), context)
+                self.assertNotIn("SYST:PRES", visa.writes)
+                self.assertNotIn("CALC:MARK2:MAX", visa.writes)
+                self.assertIn("CALC:MARK2:X 1494000000 HZ", visa.writes)
+                self.assertIn("基准 1499000000 Hz", result.metadata["workflow_trace"][0]["detail"])
+                self.assertEqual(1494000000, result.value)
+
+    def test_frequency_point_rejects_out_of_span_and_invalid_marker(self):
+        visa = resource()
+        step = action("analyzer_frequency_point", mode="fixed", frequency="999")
+        workflow = flow([step, action("result")], cleanup=[])
+        with self.assertRaisesRegex(TestExecutionError, "当前非零扫描范围"):
+            WorkflowTestStep().execute(item(workflow), self.context(visa))
+        self.assertFalse(any(command.startswith("CALC:MARK") for command in visa.writes))
+        step["marker"] = "1.5"
+        with self.assertRaisesRegex(ConfigurationError, "marker"):
+            validate_workflow(workflow)
+
     def test_all_analyzer_actions_execute_and_persist_curve_and_files(self):
         with tempfile.TemporaryDirectory() as directory:
             steps = [action(kind) for kind in (
@@ -365,6 +425,21 @@ class SpectrumEditorTest(unittest.TestCase):
                     dialog._fields["value"].setText("5")
                     self.assertEqual("dB/div", dialog._fields["value"].unit.currentText())
                     self.assertEqual("5", dialog.build_workflow()["steps"][0]["value"])
+
+    def test_frequency_point_editor_exposes_only_the_active_frequency_input(self):
+        from autotesting.presentation.windows.workflow_editor_window import WorkflowEditorDialog
+        dialog = WorkflowEditorDialog(flow([action("analyzer_frequency_point"), action("result")]))
+        self.addCleanup(dialog.close)
+        self.assertFalse(dialog.form.isRowVisible(dialog._fields["frequency"]))
+
+        modes = dialog._fields["mode"]
+        modes.setCurrentIndex(modes.findData("offset"))
+        frequency = dialog._fields["frequency"]
+        self.assertTrue(dialog.form.isRowVisible(frequency))
+        self.assertIn("偏移", dialog.form.labelForField(frequency).text())
+        frequency.setText("-5")
+        saved = dialog.build_workflow()["steps"][0]
+        self.assertEqual(("offset", "-5"), (saved["mode"], saved["frequency"]))
 
     def test_curve_viewer_displays_saved_frequency_axis(self):
         from autotesting.presentation.windows.spectrum_results_widget import SpectrumResultsWidget

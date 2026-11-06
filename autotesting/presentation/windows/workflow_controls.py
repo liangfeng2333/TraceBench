@@ -6,7 +6,7 @@ from copy import deepcopy
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-    QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
+    QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QPlainTextEdit,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QSizePolicy)
 
 from autotesting.application.workflow_expressions import Expression, TYPE_LABELS, ValueType, value_type
@@ -325,6 +325,41 @@ class FilenameTemplateEditor(QWidget):
 
     def setText(self, text):
         self.edit.setText(text)
+
+
+class MessageTemplateEditor(FilenameTemplateEditor):
+    """多行提示模板，变量列表只提供当前步骤作用域中的标量。"""
+
+    def __init__(self, value, symbols, labels, parent=None, *, multiline=True):
+        super().__init__(value, symbols, labels, parent)
+        self.multiline = multiline
+        previous = self.edit
+        if multiline:
+            self.edit = QPlainTextEdit(value)
+            self.edit.setMinimumHeight(90)
+            self.edit.setMaximumHeight(180)
+            self.layout().replaceWidget(previous, self.edit)
+            previous.deleteLater()
+        self.edit.setPlaceholderText("例如：请连接 {PN}，当前功率为 {power:.2f} dBm。")
+        self.edit.setToolTip("支持多行文字、{变量名}、{数值:.3f}、{选项:label}；显示花括号请写 {{ 和 }}")
+
+    def _insert(self):
+        name = self.variables.currentData()
+        if name:
+            if self.multiline:
+                self.edit.insertPlainText("{" + name + "}")
+            else:
+                self.edit.insert("{" + name + "}")
+            self.edit.setFocus()
+
+    def text(self):
+        return self.edit.toPlainText() if self.multiline else self.edit.text()
+
+    def setText(self, text):
+        if self.multiline:
+            self.edit.setPlainText(text)
+        else:
+            self.edit.setText(text)
 
 
 class MeasurementNameEditor(QWidget):

@@ -18,6 +18,7 @@ class _SerialSendRequest:
     done: Event = field(default_factory=Event)
     error: Optional[Exception] = None
     manual: bool = False
+    require_open: bool = False
 
 
 @dataclass(frozen=True)
@@ -224,11 +225,12 @@ class SerialPortController(QObject):
             self.close()
             self.error.emit(f"串口连接中断：{details}")
 
-    def send_commands(self, commands: Sequence[bytes], *, is_cancelled: Callable[[], bool]) -> None:
+    def send_commands(self, commands: Sequence[bytes], *, is_cancelled: Callable[[], bool],
+                      require_open: bool = False) -> None:
         """工作线程等待发送完成，实际串口读写始终由串口所属的界面线程执行。"""
         if not commands:
             return
-        request = _SerialSendRequest(tuple(commands), is_cancelled)
+        request = _SerialSendRequest(tuple(commands), is_cancelled, require_open=require_open)
         if QThread.currentThread() == self.thread():
             # 兼容直接调用执行服务；嵌套事件循环仍处理界面、取消和串口事件。
             loop = QEventLoop()
@@ -257,6 +259,8 @@ class SerialPortController(QObject):
             self._send_finished.emit(request)
             return
         if not self.serial_port.isOpen():
+            if request.require_open:
+                request.error = RuntimeError("串口未连接，请在主窗口打开串口")
             request.done.set()
             self._send_finished.emit(request)
             return

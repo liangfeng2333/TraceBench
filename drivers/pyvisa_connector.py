@@ -1,6 +1,5 @@
 """通过 PyVISA 建立仪器会话。"""
 
-from importlib import import_module
 from ipaddress import IPv4Address
 from socket import gethostbyname
 from typing import Any, Callable, Optional, Protocol, Sequence, Tuple
@@ -178,8 +177,7 @@ class PyVisaInstrumentConnector:
             self._resource_manager = factory()
         except Exception as exc:
             raise PyVisaConnectionError(
-                "无法初始化 VISA 后端，请确认已安装 PyVISA，以及与 Python 位数匹配的 "
-                f"NI-VISA 或 Keysight IO Libraries: {exc}"
+                f"无法初始化内置网络通信后端，请检查 PyVISA / PyVISA-py 是否完整：{exc}"
             ) from exc
         return self._resource_manager
 
@@ -191,5 +189,6 @@ class PyVisaInstrumentConnector:
 
     @staticmethod
     def _default_resource_manager_factory() -> VisaResourceManager:
-        pyvisa = import_module("pyvisa")
-        return pyvisa.ResourceManager()
+        from drivers.python_visa_backend import PythonNetworkResourceManager
+        # 显式选择随程序分发的网络实现，不探测或加载本机厂商 VISA DLL。
+        return PythonNetworkResourceManager()
