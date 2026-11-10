@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 license = {file = "LICENSE"}
 name = "autotesting"
-version = "1.0.0"
+version = "1.1.0"
 description = "射频设备自动化测试桌面应用"
 requires-python = ">=3.10"
 dependencies = [

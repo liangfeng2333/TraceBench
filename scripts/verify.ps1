@@ -13,7 +13,7 @@ try {
     $env:QT_QPA_PLATFORM = "offscreen"
     & $Python -m compileall -q autotesting drivers tests
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & $Python -m unittest discover -s tests
+    & $Python scripts/run_tests.py
     exit $LASTEXITCODE
 }
 finally {
