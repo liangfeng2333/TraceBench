@@ -63,6 +63,8 @@ def clone_steps(nodes, workflow, variables):
             node['column_key'] = 'column_' + uuid4().hex[:10]
         if node['action'] == 'record':
             node['key'] = 'column_' + uuid4().hex[:10]
+        if node['action'] == 'power_sample':
+            node['point'] = node['point'][:82] + ' 副本 ' + uuid4().hex[:10]
     initial = {names[key]: deepcopy(value) for key, value in variables.items() if key in names}
     return copied, initial
 

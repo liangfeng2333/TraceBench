@@ -139,6 +139,8 @@ class Ui_ConfigEditorDialog(object):
         self.detailsLayout.setContentsMargins(0, 0, 0, 0)
         self.itemGroup = QGroupBox(self.detailsPane)
         self.itemGroup.setObjectName(u"itemGroup")
+        sizePolicy.setHeightForWidth(self.itemGroup.sizePolicy().hasHeightForWidth())
+        self.itemGroup.setSizePolicy(sizePolicy)
         self.itemForm = QFormLayout(self.itemGroup)
         self.itemForm.setObjectName(u"itemForm")
         self.itemIdLabel = QLabel(self.itemGroup)
@@ -217,29 +219,10 @@ class Ui_ConfigEditorDialog(object):
 
         self.powerOnLayout.addWidget(self.powerOnCheckBox)
 
-        self.powerOnChannelCombo = QComboBox(self.itemGroup)
-        self.powerOnChannelCombo.setObjectName(u"powerOnChannelCombo")
-        self.powerOnChannelCombo.setMaximumSize(QSize(90, 16777215))
+        self.powerOnChannelsHost = QWidget(self.itemGroup)
+        self.powerOnChannelsHost.setObjectName(u"powerOnChannelsHost")
 
-        self.powerOnLayout.addWidget(self.powerOnChannelCombo)
-
-        self.powerOnVoltageEdit = QLineEdit(self.itemGroup)
-        self.powerOnVoltageEdit.setObjectName(u"powerOnVoltageEdit")
-        self.powerOnVoltageEdit.setMinimumSize(QSize(65, 0))
-        self.powerOnVoltageEdit.setMaximumSize(QSize(80, 16777215))
-
-        self.powerOnLayout.addWidget(self.powerOnVoltageEdit)
-
-        self.powerOnCurrentEdit = QLineEdit(self.itemGroup)
-        self.powerOnCurrentEdit.setObjectName(u"powerOnCurrentEdit")
-        self.powerOnCurrentEdit.setMinimumSize(QSize(65, 0))
-        self.powerOnCurrentEdit.setMaximumSize(QSize(80, 16777215))
-
-        self.powerOnLayout.addWidget(self.powerOnCurrentEdit)
-
-        self.powerOnEndSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-
-        self.powerOnLayout.addItem(self.powerOnEndSpacer)
+        self.powerOnLayout.addWidget(self.powerOnChannelsHost)
 
 
         self.itemForm.setLayout(4, QFormLayout.ItemRole.FieldRole, self.powerOnLayout)
@@ -252,15 +235,10 @@ class Ui_ConfigEditorDialog(object):
 
         self.powerOffLayout.addWidget(self.powerOffCheckBox)
 
-        self.powerOffChannelCombo = QComboBox(self.itemGroup)
-        self.powerOffChannelCombo.setObjectName(u"powerOffChannelCombo")
-        self.powerOffChannelCombo.setMaximumSize(QSize(90, 16777215))
+        self.powerOffChannelsHost = QWidget(self.itemGroup)
+        self.powerOffChannelsHost.setObjectName(u"powerOffChannelsHost")
 
-        self.powerOffLayout.addWidget(self.powerOffChannelCombo)
-
-        self.powerOffEndSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-
-        self.powerOffLayout.addItem(self.powerOffEndSpacer)
+        self.powerOffLayout.addWidget(self.powerOffChannelsHost)
 
 
         self.itemForm.setLayout(5, QFormLayout.ItemRole.FieldRole, self.powerOffLayout)
@@ -389,23 +367,9 @@ class Ui_ConfigEditorDialog(object):
 #if QT_CONFIG(tooltip)
         self.powerOnCheckBox.setToolTip(QCoreApplication.translate("ConfigEditorDialog", u"\u6d4b\u8bd5\u6b64\u9879\u524d\u8bbe\u7f6e\u7535\u538b\u3001\u9650\u6d41\u5e76\u5f00\u542f\u6240\u9009\u901a\u9053\uff1b\u7535\u6e90\u672a\u8fde\u63a5\u6216\u64cd\u4f5c\u5931\u8d25\u65f6\u7ee7\u7eed\u6d4b\u8bd5", None))
 #endif // QT_CONFIG(tooltip)
-#if QT_CONFIG(tooltip)
-        self.powerOnChannelCombo.setToolTip(QCoreApplication.translate("ConfigEditorDialog", u"\u5f00\u542f\u7535\u6e90\u7684\u901a\u9053\uff081\uff5e3\uff09", None))
-#endif // QT_CONFIG(tooltip)
-        self.powerOnVoltageEdit.setPlaceholderText(QCoreApplication.translate("ConfigEditorDialog", u"\u7535\u538b(V)", None))
-#if QT_CONFIG(tooltip)
-        self.powerOnVoltageEdit.setToolTip(QCoreApplication.translate("ConfigEditorDialog", u"\u5f00\u542f\u8f93\u51fa\u524d\u8bbe\u7f6e\u7684\u7535\u538b\uff0c\u5355\u4f4d V\uff1b\u5177\u4f53\u8303\u56f4\u7531\u7535\u6e90\u578b\u53f7\u548c\u901a\u9053\u51b3\u5b9a", None))
-#endif // QT_CONFIG(tooltip)
-        self.powerOnCurrentEdit.setPlaceholderText(QCoreApplication.translate("ConfigEditorDialog", u"\u9650\u6d41(A)", None))
-#if QT_CONFIG(tooltip)
-        self.powerOnCurrentEdit.setToolTip(QCoreApplication.translate("ConfigEditorDialog", u"\u5f00\u542f\u8f93\u51fa\u524d\u8bbe\u7f6e\u7684\u9650\u6d41\uff0c\u5355\u4f4d A\uff1b\u7559\u7a7a\u4fdd\u6301\u539f\u8bbe\u7f6e\uff0c\u5177\u4f53\u8303\u56f4\u7531\u7535\u6e90\u578b\u53f7\u548c\u901a\u9053\u51b3\u5b9a", None))
-#endif // QT_CONFIG(tooltip)
         self.powerOffCheckBox.setText(QCoreApplication.translate("ConfigEditorDialog", u"\u5173\u95ed\u7535\u6e90", None))
 #if QT_CONFIG(tooltip)
         self.powerOffCheckBox.setToolTip(QCoreApplication.translate("ConfigEditorDialog", u"\u6b64\u9879\u6d4b\u8bd5\u6b63\u5e38\u5b8c\u6210\u540e\u5173\u95ed\u6240\u9009\u901a\u9053\uff1b\u6d4b\u8bd5\u62a5\u9519\u6216\u53d6\u6d88\u65f6\u4fdd\u6301\u8f93\u51fa\u72b6\u6001\uff0c\u7535\u6e90\u64cd\u4f5c\u5931\u8d25\u4e0d\u5f71\u54cd\u6d4b\u8bd5", None))
-#endif // QT_CONFIG(tooltip)
-#if QT_CONFIG(tooltip)
-        self.powerOffChannelCombo.setToolTip(QCoreApplication.translate("ConfigEditorDialog", u"\u5173\u95ed\u7535\u6e90\u7684\u901a\u9053\uff081\uff5e3\uff09", None))
 #endif // QT_CONFIG(tooltip)
         self.parametersLabel.setText(QCoreApplication.translate("ConfigEditorDialog", u"\u6d4b\u8bd5\u53c2\u6570", None))
         ___qtablewidgetitem = self.parameterTable.horizontalHeaderItem(0)

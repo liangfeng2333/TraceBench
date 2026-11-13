@@ -43,6 +43,11 @@ class PowerControl:
     channel: int = 1
     voltage: float = 0.0
     current: Optional[float] = None
+    channels: Tuple["PowerControl", ...] = ()
+
+    @property
+    def channel_controls(self) -> Tuple["PowerControl", ...]:
+        return self.channels or (self,)
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> "PowerControl":
@@ -54,6 +59,16 @@ class PowerControl:
         current = data.get("Current")
         if not isinstance(enabled, bool):
             raise ConfigurationError("电源控制 Enabled 必须是布尔值")
+        if "Channels" in data:
+            entries = data["Channels"]
+            if not isinstance(entries, list) or not entries:
+                raise ConfigurationError("电源控制至少选择一个通道")
+            if any(not isinstance(entry, dict) or "Channels" in entry for entry in entries):
+                raise ConfigurationError("各电源通道必须分别配置 Channel、Voltage 和可选 Current")
+            channels = tuple(cls.from_mapping(entry) for entry in entries)
+            if len({entry.channel for entry in channels}) != len(channels):
+                raise ConfigurationError("电源通道不能重复")
+            return cls(enabled=enabled, channels=channels)
         if type(channel) is not int or channel not in (1, 2, 3):
             raise ConfigurationError("电源通道必须是 1、2 或 3")
         if (isinstance(voltage, bool) or not isinstance(voltage, (int, float))
@@ -66,6 +81,10 @@ class PowerControl:
         return cls(enabled, channel, float(voltage), float(current) if current is not None else None)
 
     def to_mapping(self) -> Dict[str, Any]:
+        if self.channels:
+            return {"Enabled": self.enabled, "Channels": [
+                {key: value for key, value in entry.to_mapping().items() if key != "Enabled"}
+                for entry in self.channels]}
         result = {"Enabled": self.enabled, "Channel": self.channel, "Voltage": self.voltage}
         if self.current is not None:
             result["Current"] = self.current

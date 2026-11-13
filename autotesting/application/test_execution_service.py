@@ -19,12 +19,10 @@ from autotesting.application.rf_test_steps import (
     MissingTestDependencyError,
     TestStepRegistry,
     create_default_test_step_registry,
-    power_channels,
-    power_sample_issue,
 )
-from autotesting.application.power_sampling import PowerSampler
+from autotesting.application.power_sampling import PowerSampler, select_power_samples
 from autotesting.application.instrument_state import InstrumentStateManager
-from autotesting.application.workflow_modules import workflow_dependencies
+from autotesting.application.workflow_modules import walk_nodes, workflow_dependencies
 from autotesting.application.ports import SerialCommandSender, WorkflowPrompt
 from autotesting.domain.models import ConfigurationError, PowerControl, ProjectConfig, TestItem, parse_serial_commands
 from autotesting.domain.test_results import TestResult, TestStatus
@@ -158,41 +156,19 @@ class TestExecutionService:
     def calculate_power_results(self, source_id: str, *, pn="") -> Dict[str, TestResult]:
         """仅用本轮缓存计算相关功耗单元格，不执行测试项的电源、串口或仪器动作。"""
         from autotesting.application.rf_test_steps import PowerConsumptionTestStep
-        from autotesting.application.workflow_modules import walk_nodes
         from autotesting.application.workflow_test_step import WorkflowTestStep
 
-        pure_actions = {
-            "group", "set", "if", "for_each", "for_range", "for_table", "repeat", "break",
-            "append", "statistic", "statistic_input", "collect", "channel_samples", "power_samples",
-            "sample", "result", "output", "record", "guard", "dependency_value", "dependency_values",
-        }
         items = self._config_service.list_test_items()
         updates = {}
-        for item in items:
-            if item.is_button_test or item.item_id == source_id:
-                continue
+        for item, dependencies in self._related_power_items(source_id, items):
             try:
-                if item.step == "testPowerConsumptionSteps":
-                    step = PowerConsumptionTestStep()
-                elif item.step == "testWorkflowSteps":
-                    workflow = item.parameters.get("Workflow", {})
-                    nodes = list(walk_nodes(workflow))
-                    if (workflow.get("cleanup") or not nodes
-                            or any(node["action"] not in pure_actions for node in nodes)
-                            or not any(node["action"] == "collect" and node["kind"] == "power" for node in nodes)):
-                        continue
-                    step = WorkflowTestStep()
-                else:
+                if not self._can_calculate_power_automatically(item):
                     continue
-                dependencies = workflow_dependencies(item)
-                if not any(channels and self._resolve_dependency(ref, items).item_id == source_id
-                           for ref, channels in dependencies):
-                    continue
-                # 所有依赖齐全后才给出完整统计，不混入上一轮或部分依赖的数据。
                 self._validate_dependencies(dependencies, items, self._results)
+                step = PowerConsumptionTestStep() if item.step == "testPowerConsumptionSteps" else WorkflowTestStep()
                 context = TestExecutionContext(instruments=None, results_by_id=deepcopy(self._results),
-                                               pn=str(pn), run_started_at=datetime.now(),
-                                               is_cancelled=self._cancelled, deadline=time.monotonic() + 2)
+                                                pn=str(pn), run_started_at=datetime.now(),
+                                                is_cancelled=self._cancelled, deadline=time.monotonic() + 2)
                 result = step.execute(item, context)
                 updates[item.item_id] = replace(result, metadata={**result.metadata, "automatic_power_update": True})
             except TestExecutionCancelled:
@@ -202,6 +178,51 @@ class TestExecutionService:
             except Exception as exc:
                 logger.warning("自动更新功耗 %s 失败: %s", item.item_id, exc)
         return updates
+
+    def pending_power_results(self, source_id: str, updates: Mapping[str, TestResult]) -> Dict[str, str]:
+        """提供本次源项执行后仍不能自动更新的功耗项及原因。"""
+        items = self._config_service.list_test_items()
+        pending = {}
+        for item, dependencies in self._related_power_items(source_id, items):
+            if item.item_id in updates:
+                continue
+            try:
+                self._validate_dependencies(dependencies, items, self._results)
+            except MissingTestDependencyError as exc:
+                pending[item.item_id] = str(exc)
+            else:
+                pending[item.item_id] = ("功耗统计未完成" if self._can_calculate_power_automatically(item)
+                                         else "依赖项已重测，请重新执行功耗项")
+        return pending
+
+    @staticmethod
+    def _can_calculate_power_automatically(item):
+        if item.step == "testPowerConsumptionSteps":
+            return True
+        workflow = item.parameters["Workflow"]
+        if workflow.get("cleanup"):
+            return False
+        pure_actions = {
+            "group", "set", "if", "for_each", "for_range", "for_table", "repeat", "break",
+            "append", "statistic", "statistic_input", "collect", "channel_samples", "power_samples",
+            "sample", "result", "output", "record", "guard", "dependency_value", "dependency_values",
+        }
+        nodes = list(walk_nodes(workflow))
+        return (all(node["action"] in pure_actions for node in nodes)
+                and any(node["action"] == "collect" and node["kind"] == "power" for node in nodes))
+
+    def _related_power_items(self, source_id, items):
+        for item in items:
+            if (item.is_button_test or item.item_id == source_id
+                    or item.step not in {"testPowerConsumptionSteps", "testWorkflowSteps"}):
+                continue
+            try:
+                dependencies = workflow_dependencies(item)
+                if any(dep.needs_power and self._resolve_dependency(dep.reference, items).item_id == source_id
+                       for dep in dependencies):
+                    yield item, dependencies
+            except Exception as exc:
+                logger.warning("读取功耗依赖 %s 失败: %s", item.item_id, exc)
 
     def execute_item(self, item_id: str, *, on_workflow_event=None, pn="") -> TestResult:
         item = self._config_service.get_test_item(item_id)
@@ -250,13 +271,29 @@ class TestExecutionService:
 
     def _validate_dependencies(self, dependencies, all_items, cached, *, positions=None, index=0, issues=()):
         positions = positions or {}
-        for reference, channels in dependencies:
+        for request in dependencies:
+            reference, channels, point = request.reference, request.channels, request.power_point
             try:
                 dependency = self._resolve_dependency(reference, all_items)
             except ConfigurationError as exc:
                 raise MissingTestDependencyError(str(exc)) from exc
             if dependency.is_button_test:
                 raise MissingTestDependencyError(f"按钮测试项 {dependency.item_id} 不保存结果，不能作为依赖项")
+            if point:
+                from autotesting.application.workflow_inputs import resolve_inputs
+                from autotesting.application.workflow_modules import resolve_parameters
+
+                workflow = dependency.parameters.get("Workflow", {}) if dependency.step == "testWorkflowSteps" else {}
+                sample = next((node for node in walk_nodes(workflow) if node["action"] == "power_sample"
+                               and node["point"].strip() == point), None)
+                if sample is None:
+                    raise MissingTestDependencyError(f"依赖项 {reference} 未配置功耗采样点「{point}」")
+                configured_channels = resolve_parameters(sample["channels"],
+                    resolve_inputs(workflow, dependency.parameters.get("WorkflowInputs")))
+                if type(configured_channels) is int:
+                    configured_channels = [configured_channels]
+                if not set(channels).issubset(configured_channels):
+                    raise MissingTestDependencyError(f"依赖项 {reference} 的采样点「{point}」未覆盖所选通道")
             if dependency.item_id in positions:
                 if positions[dependency.item_id] >= index:
                     raise MissingTestDependencyError(f"依赖项 {reference} 必须在前面执行")
@@ -266,10 +303,12 @@ class TestExecutionService:
                 result = cached.get(dependency.item_id)
                 if result is None or result.status is TestStatus.ERROR:
                     raise MissingTestDependencyError(f"依赖项 {reference} 本轮没有有效结果")
-                if channels:
-                    issue = power_sample_issue(result, channels)
+                if request.needs_power:
+                    _, _, issue = select_power_samples(result, channels, point)
                     if issue:
-                        raise MissingTestDependencyError(f"依赖项 {reference}: {issue}")
+                        error = MissingTestDependencyError(f"依赖项 {reference}: {issue}")
+                        error.waiting_for_power_sample = bool(point)
+                        raise error
                 elif result.value is None:
                     raise MissingTestDependencyError(f"依赖项 {reference} 没有有效数值")
 
@@ -367,9 +406,9 @@ class TestExecutionService:
         all_items = self._config_service.list_test_items()
         for consumer in all_items:
             try:
-                for reference, selected in workflow_dependencies(consumer):
-                    if selected and self._resolve_dependency(reference, all_items).item_id == item.item_id:
-                        channels.update(selected)
+                for dep in workflow_dependencies(consumer):
+                    if dep.channels and not dep.power_point and self._resolve_dependency(dep.reference, all_items).item_id == item.item_id:
+                        channels.update(dep.channels)
             except (ValueError, TypeError, RuntimeError):
                 # 无效功耗配置由预检报告，不影响被依赖的原测试项。
                 continue
@@ -380,17 +419,27 @@ class TestExecutionService:
             return
         try:
             supply = self._instruments.power_supply()
-            if enabled:
-                supply.set_voltage(control.channel, control.voltage)
-                if control.current is not None:
-                    supply.set_current(control.channel, control.current)
-            supply.set_output(control.channel, enabled)
         except Exception as exc:
-            # 辅助电源操作不改变测试结果，也不进入界面的失败暂停流程。
-            logger.warning(
-                "测试项 %s %s电源 CH%s 失败，继续测试: %s",
-                item.item_id, "开启" if enabled else "关闭", control.channel, exc,
-            )
+            logger.warning("测试项 %s 获取电源失败，继续测试: %s", item.item_id, exc)
+            return
+        ready = []
+        for channel in control.channel_controls:
+            try:
+                if enabled:
+                    supply.set_voltage(channel.channel, channel.voltage)
+                    if channel.current is not None:
+                        supply.set_current(channel.channel, channel.current)
+                ready.append(channel.channel)
+            except Exception as exc:
+                logger.warning("测试项 %s 配置电源 CH%s 失败，继续测试: %s",
+                               item.item_id, channel.channel, exc)
+        # 所有选中通道先完成设定，再在同一测试边界依次切换输出。
+        for channel in ready:
+            try:
+                supply.set_output(channel, enabled)
+            except Exception as exc:
+                logger.warning("测试项 %s %s电源 CH%s 失败，继续测试: %s",
+                               item.item_id, "开启" if enabled else "关闭", channel, exc)
 
     def _invalidate_results_from(self, item: TestItem) -> None:
         invalid_ids = {item.item_id}
@@ -403,7 +452,7 @@ class TestExecutionService:
                 if candidate.item_id in invalid_ids:
                     continue
                 try:
-                    references = [reference for reference, _ in workflow_dependencies(candidate)]
+                    references = [dep.reference for dep in workflow_dependencies(candidate)]
                 except (ConfigurationError, TypeError, KeyError):
                     continue
                 if any(reference in invalid_ids or reference in invalid_names for reference in references):

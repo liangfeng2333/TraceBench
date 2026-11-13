@@ -737,9 +737,14 @@ class DependencyEditor(QWidget):
         self.checkboxes=[]
         for ch in (1,2,3):
             box=QCheckBox(f'CH{ch}');box.setChecked(isinstance(channels,list) and ch in channels);row.addWidget(box);self.checkboxes.append(box)
-        layout.addRow('采样通道',self.channels)
+        layout.addRow('采样通道（指定采样点时，留空使用该点配置）',self.channels)
         layout.setRowVisible(self.channel_source,power);layout.setRowVisible(self.channels,power and self.channel_source.currentData()=='fixed')
         self.channel_source.currentIndexChanged.connect(lambda *_:layout.setRowVisible(self.channels,power and self.channel_source.currentData()=='fixed'))
+        if power:
+            self.power_point = ValueEditor(mapping.get("PowerSamplePoint", ""), symbols, labels, inputs,
+                                           expected="text", storage="binding")
+            self.power_point.fixed.setPlaceholderText("留空使用全程采样")
+            layout.addRow("功耗采样点名称", self.power_point)
 
     def value(self):
         key=self.source.currentData()
@@ -748,4 +753,7 @@ class DependencyEditor(QWidget):
         if self.power:
             key=self.channel_source.currentData()
             result['PowerChannels']=[i for i,box in enumerate(self.checkboxes,1) if box.isChecked()] if key=='fixed' else '${'+str(key)+'}'
+            point = self.power_point.value()
+            if point:
+                result["PowerSamplePoint"] = point
         return result

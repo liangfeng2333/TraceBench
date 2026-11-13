@@ -12,6 +12,7 @@ class TestStatus(str, Enum):
     FAILED = "failed"
     MEASURED = "measured"
     ERROR = "error"
+    PENDING = "pending"
 
 
 @dataclass(frozen=True)

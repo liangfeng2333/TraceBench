@@ -473,6 +473,9 @@ class WorkflowEditorDialog(QDialog):
                 widget = DependencyEditor(value, symbols, labels, inputs, self.references, node["kind"]=="power")
             elif field.kind == "mapping":
                 widget = MappingEditor(value, symbols, labels, inputs)
+            elif field.kind == "channels":
+                widget = ValueEditor([value] if type(value) is int else value, symbols, labels, inputs,
+                                     expected="list", storage="binding")
             elif field.kind == "expression":
                 widget = ValueEditor(str(value), symbols, labels, inputs,
                     expected=expression_kind(node["action"],field.key), unit=field.unit)

@@ -28,6 +28,10 @@ class TestSelectionService:
             if not item.is_button_test and (select_all is True or (select_all is None and item.default_selected))
         ]
 
+    def clear_project(self) -> None:
+        self._config = None
+        self._selected_ids = []
+
     def all_items(self) -> List[TestItem]:
         if self._config is None:
             return []

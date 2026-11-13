@@ -47,6 +47,8 @@ def execute_template(item, context, method):
     if method == "testIMDSteps":
         thresholds.setdefault("LowerLimit", -35)
     for node in walk_nodes(workflow):
+        if method == "testPowerConsumptionSteps" and node["action"] == "collect" and "PowerSamplePoint" in item.parameters:
+            node["parameters"]["PowerSamplePoint"] = item.parameters["PowerSamplePoint"]
         if node["action"] == "validate_parameters":
             node["parameters"] = {key: value for key, value in item.parameters.items()
                 if key in names or key in {"LowerLimit", "UpperLimit"}}

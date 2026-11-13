@@ -10,8 +10,9 @@ from decimal import Decimal
 
 from autotesting.application.rf_test_steps import (
     MHZ, MissingTestInstrumentError, StepParameters, TestExecutionCancelled, TestExecutionError, TestStepConfigurationError,
-    _limit_mode, _numeric_bounds, numeric_result,
+    _limit_mode, _numeric_bounds, numeric_result, power_channels,
 )
+from autotesting.application.power_sampling import read_power_sample
 from autotesting.application.workflow_expressions import (
     Expression, FUNCTIONS, MAX_LIST_LENGTH, UNKNOWN, TEMPLATE_VARIABLE, ValueType, checked_value, merge_types, numeric,
     render_template, require_type, validate_template, value_type, variable_name,
@@ -69,6 +70,7 @@ def validate_workflow(workflow, input_values=None, scopes=None):
     module_targets = set()
     root_modules = {}
     record_keys = set()
+    power_points = set()
     runtime_values = {"analyzerOffset": 0, "frontAttenuation": 0, "measurementDelay": 0, **RUNTIME_TEXT_DEFAULTS}
     if set(runtime_values) & (set(inputs) | set(variables)):
         raise WorkflowValidationError("", "内置运行参数为只读，输入和初始变量不能与其重名")
@@ -103,6 +105,8 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                     # 旧截图步骤默认使用自动识别，不要求修改已保存的项目快照。
                     if kind == "analyzer_screenshot" and field.key == "format" and field.key not in node:
                         continue
+                    if kind == "power_sample" and field.key == "skip_disabled" and field.key not in node:
+                        continue
                     if field.key not in node:
                         raise ConfigurationError(f"缺少参数: {field.label}")
                     if not spectrum_field_active(kind, field.key, node.get("mode")):
@@ -127,6 +131,14 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                         expressions[field.key] = info
                     elif field.kind == "name":
                         variable_name(value)
+                    elif field.kind == "channels":
+                        for source in bindings(value):
+                            require_type(Expression(source, known).infer(known), "list")
+                        try:
+                            channels = resolve_parameters(value, inputs)
+                        except KeyError as exc:
+                            raise ConfigurationError("采样通道必须使用固定值或流程输入参数") from exc
+                        power_channels(TestItem("采样点", {"PowerChannels": channels}))
                     elif field.kind == "choice" and not any(type(value) is type(v) and value == v for _, v in field.choices):
                         if isinstance(value, str) and value.startswith("${") and value.endswith("}"):
                             info = Expression(value[2:-1], known).infer(known)
@@ -151,6 +163,14 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                 if kind == "prompt":
                     validate_message_template(node["dialog_title"], known)
                     validate_message_template(node["message"], known)
+                if kind == "power_sample":
+                    point = node["point"].strip()
+                    if not point or len(point) > 100:
+                        raise ConfigurationError("功耗采样点名称须为 1～100 个字符")
+                    if point in power_points:
+                        raise ConfigurationError(f"功耗采样点名称重复: {point}")
+                    power_points.add(point)
+                    validate_power_sampling(expressions["count"].constant, expressions["interval"].constant)
                 if kind in SPECIAL_INSTRUMENT_ACTIONS:
                     constants = {key: info.constant for key, info in expressions.items() if info.constant is not UNKNOWN}
                     constants.update({field.key: node[field.key] for field in spec.fields if field.kind in {"text", "directory"}})
@@ -421,6 +441,13 @@ def workflow_scope(workflow, selected_path):
     return found if found is not None else known
 
 
+def validate_power_sampling(count, interval):
+    if count is not UNKNOWN and (not 1 <= count <= 100 or count != int(count)):
+        raise ConfigurationError("采样次数必须为 1～100 的整数")
+    if interval is not UNKNOWN and not 0 <= interval <= 60:
+        raise ConfigurationError("采样间隔必须为 0～60 秒")
+
+
 class _BreakLoop(Exception):
     pass
 
@@ -465,6 +492,9 @@ class WorkflowTestStep:
                     metadata={**source.metadata, **runner.metadata})
             if "WorkflowMethod" in item.parameters:
                 result = replace(result, metadata={**result.metadata, "workflow_method": deepcopy(item.parameters["WorkflowMethod"])})
+            summary = runner.collected_metadata.get("power_sample_summary")
+            if summary:
+                result = replace(result, message=f"{result.message}；{summary}")
             if runner.failures:
                 details = [message for message in runner.failures[:8] if message not in result.message]
                 result = replace(result, status=TestStatus.FAILED,
@@ -517,13 +547,16 @@ class _WorkflowRunner:
         self.touched_instruments = set()
         self.collected_metadata = {}
         self.power_sample_data = []
+        self.power_point_samples = {}
         self.spectrum_traces = []
         self.artifacts = []
         self.unavailable_instrument = None
 
     @property
     def metadata(self):
-        return {"workflow_name": self.workflow["name"], "workflow_trace": self.trace,
+        return {**self.collected_metadata,
+                **({"power_point_samples": self.power_point_samples} if self.power_point_samples else {}),
+                "workflow_name": self.workflow["name"], "workflow_trace": self.trace,
                 "workflow_method": self.method_reference,
                 "workflow_inputs": deepcopy(self.inputs),
                 "workflow_current_step": self.current_path,
@@ -654,7 +687,7 @@ class _WorkflowRunner:
     def action(self, node, path, record):
         kind = node["action"]
         for field in ACTIONS[kind].fields:
-            value = node.get(field.key, field.default) if kind == "analyzer_screenshot" and field.key == "format" else node[field.key]
+            value = node.get(field.key, field.default)
             if field.kind == "choice" and isinstance(value,str) and value.startswith("${"):
                 selected = resolve_parameters(value,self.variables)
                 if not any(type(selected) is type(option) and selected==option for _,option in field.choices):
@@ -673,6 +706,8 @@ class _WorkflowRunner:
             execute_instrument(self, node, record)
         elif kind in SPECIAL_INSTRUMENT_ACTIONS:
             execute_spectrum(self, node, record)
+        elif kind == "power_sample":
+            self.sample_power(node, path, record)
         elif kind == "validate_parameters":
             module_step(node["method"]).validate(module_item({**node, "target": "validation"}, self.variables))
         elif kind == "require":
@@ -774,6 +809,34 @@ class _WorkflowRunner:
             record["detail"] = f"{node['key']} = {value} {node['unit']}"
         else:
             self.instrument_action(node, path, record)
+
+    def sample_power(self, node, path, record):
+        count, interval = self.number(node, "count"), self.number(node, "interval")
+        validate_power_sampling(count, interval)
+        channels = power_channels(TestItem(self.item.item_id, {"PowerChannels":
+            resolve_parameters(node["channels"], self.inputs)}))
+        skip_disabled = node.get("skip_disabled", False)
+        if type(skip_disabled) is not bool:
+            skip_disabled = bool(self.evaluate(node, "skip_disabled"))
+        point = node["point"].strip()
+        samples = self.power_point_samples.setdefault(point, [])
+        errors = {}
+        invalid = 0
+        for index in range(int(count)):
+            if index:
+                self.context.sleep(min(interval, max(0., self.deadline - time.monotonic())))
+            sample = read_power_sample(self.context.require_power_supply, channels, self.started, check=self.check,
+                                       skip_disabled=skip_disabled)
+            samples.append({**sample, "point": point, "step": path,
+                            "loops": deepcopy(self.loop_frames), "sample_index": index + 1})
+            invalid += bool(sample["errors"])
+            errors.update(sample["errors"])
+            self.check()
+        record["detail"] = f"{point}：{int(count) - invalid} 轮有效，{invalid} 轮无效"
+        if errors:
+            record["status"] = "warning"
+            record["detail"] += "；" + "；".join(f"CH{channel}: {error}" for channel, error in errors.items())
+            logger.warning("功耗采样 %s: %s", self.item.item_id, record["detail"])
 
     def execute_module(self, node, record):
         from autotesting.application.power_sampling import PowerSampler

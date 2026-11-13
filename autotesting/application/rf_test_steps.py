@@ -607,19 +607,11 @@ def power_channels(item: TestItem) -> List[int]:
     return list(dict.fromkeys(value))
 
 
-def power_sample_issue(result: TestResult, channels: Sequence[int]) -> str:
-    if result.status is TestStatus.ERROR:
-        return "依赖项测试报错"
-    errors = result.metadata.get("power_sample_errors", {})
-    for channel in channels:
-        if str(channel) in errors:
-            return f"CH{channel} 功耗采样失败: {errors[str(channel)]}"
-    samples = result.metadata.get("power_samples", [])
-    if not samples or any(
-        any(str(channel) not in sample["channels"] for channel in channels) for sample in samples
-    ):
-        return "缺少所选通道的功耗采样，请重测依赖项"
-    return ""
+def power_sample_point(item: TestItem) -> str:
+    value = item.parameters.get("PowerSamplePoint", "")
+    if not isinstance(value, str) or len(value.strip()) > 100:
+        StepParameters(item)._invalid("PowerSamplePoint", "功耗采样点名称必须为最多 100 字符的文本")
+    return value.strip()
 
 
 class PowerConsumptionTestStep:
@@ -631,6 +623,7 @@ class PowerConsumptionTestStep:
         if parameters.text("PowerStatistic") not in dict(POWER_STATISTICS).values():
             parameters._invalid("PowerStatistic", "只能是 maximum、minimum、average 或 range")
         power_channels(item)
+        power_sample_point(item)
         if any(parameters.has(key) for key in ("idealValue", "LowerLimit", "UpperLimit", "LimitMode")):
             _numeric_bounds(parameters, "maximum")
 

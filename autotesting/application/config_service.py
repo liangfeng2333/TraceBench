@@ -70,14 +70,12 @@ class ConfigService:
 
     def load(
         self, path: Path, validator: Optional[Callable[[ProjectConfig], None]] = None,
-    ) -> ProjectConfig:
+    ) -> Optional[ProjectConfig]:
         repository_load_all = getattr(self._repository, "load_all", None)
         if callable(repository_load_all):
             configs = list(repository_load_all(Path(path)))
         else:
             configs = [self._repository.load(Path(path))]
-        if not configs:
-            raise ConfigurationError("配置文件中没有项目")
         names = [config.project.name for config in configs]
         duplicates = sorted({name for name in names if names.count(name) > 1})
         if duplicates:
@@ -86,9 +84,9 @@ class ConfigService:
             for config in configs:
                 validator(config)
         self._configs = configs
-        self._active_config_index = 0
+        self._active_config_index = 0 if configs else -1
         self._path = Path(path)
-        return self.config
+        return self.config if configs else None
 
     def select_config(self, index: int) -> ProjectConfig:
         config_index = int(index)
@@ -104,6 +102,8 @@ class ConfigService:
         """读取并校验完整批次，供界面展示冲突；不修改文件或当前配置。"""
         incoming = ConfigService(self._repository)
         incoming.load(source, validator=validator)
+        if not incoming.configs:
+            raise ConfigurationError("导入文件中没有项目配置")
         existing = ConfigService(self._repository)
         if Path(destination).exists():
             existing.load(destination, validator=validator)
@@ -159,6 +159,26 @@ class ConfigService:
             if config.project.name == normalized:
                 return self.select_config(index)
         raise ConfigurationError(f"配置文件中不存在项目: {project_name}")
+
+    def delete_projects(self, project_names, *, before_commit=None) -> int:
+        """先原子保存剩余项目，成功后提交内存；保留活动项目或切换到相邻项目。"""
+        names = set(project_names)
+        if not names:
+            return 0
+        unknown = names - set(self.project_names)
+        if unknown:
+            raise ConfigurationError(f"项目不存在: {'、'.join(sorted(unknown))}")
+        active = self.config
+        remaining = [config for config in self._configs if config.project.name not in names]
+        index = (remaining.index(active) if active in remaining
+                 else min(self._active_config_index, len(remaining) - 1))
+        with self.transaction():
+            self._configs = remaining
+            self._active_config_index = index
+            if before_commit is not None:
+                before_commit(self.config if remaining else None)
+            self.save()
+        return len(names)
 
     def replace_current_config(self, config: ProjectConfig) -> None:
         """以新对象替换当前文档，便于 transaction 在保存失败时恢复。"""

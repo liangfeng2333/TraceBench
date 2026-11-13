@@ -17,7 +17,10 @@ class YamlConfigRepository:
 
     def load(self, path: Path) -> ProjectConfig:
         """读取第一个项目，保留单项目调用方的兼容行为。"""
-        return self.load_all(path)[0]
+        configs = self.load_all(path)
+        if not configs:
+            raise ConfigurationError("项目库中没有项目配置")
+        return configs[0]
 
     def load_all(self, path: Path) -> Tuple[ProjectConfig, ...]:
         """读取同一 YAML 文件中由 ``---`` 分隔的全部项目配置。"""
@@ -32,6 +35,8 @@ class YamlConfigRepository:
             raise ConfigurationError(f"无法读取 YAML 配置: {exc}") from exc
         if not documents:
             raise ConfigurationError("YAML 中没有项目配置")
+        if documents == [{"projects": []}]:
+            return ()
         configs = []
         for index, data in enumerate(documents, start=1):
             if not isinstance(data, dict):
@@ -57,7 +62,8 @@ class YamlConfigRepository:
     def save_all(self, path: Path, configs: Sequence[ProjectConfig]) -> None:
         configs_to_save = tuple(configs)
         if not configs_to_save:
-            raise ConfigurationError("至少需要一个项目配置")
+            self._save_documents(path, lambda handle: yaml.safe_dump({"projects": []}, handle))
+            return
         if len(configs_to_save) == 1:
             self.save(path, configs_to_save[0])
             return

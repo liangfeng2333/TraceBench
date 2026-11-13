@@ -3,6 +3,7 @@
 import re
 import math
 from copy import deepcopy
+from dataclasses import dataclass
 
 import yaml
 
@@ -14,6 +15,17 @@ MODULES = (("增益测量", "testGainSteps"), ("增益平坦度", "testDeltSteps
            ("相位噪声", "testPNSteps"), ("饱和功率", "testPowerSteps"),
            ("IMD3", "testIMDSteps"), ("功耗统计", "testPowerConsumptionSteps"))
 BINDING = re.compile(r"^\$\{(.+)\}$", re.S)
+
+
+@dataclass(frozen=True)
+class WorkflowDependency:
+    reference: str
+    channels: tuple = ()
+    power_point: str = ""
+
+    @property
+    def needs_power(self):
+        return bool(self.channels or self.power_point)
 
 
 def module_step(method):
@@ -42,7 +54,8 @@ def parameter_mapping(value):
 
 
 def validate_parameter_types(mapping, symbols):
-    expected = {"CalcItem": {"references", "list"}, "PowerChannels": {"list"}, "PNOffsetsHz": {"list"},
+    expected = {"CalcItem": {"references", "list"}, "PowerChannels": {"list"}, "PowerSamplePoint": {"text"},
+        "PNOffsetsHz": {"list"},
         "idealValue": {"number", "list", "data"}, "LowerLimit": {"number"}, "UpperLimit": {"number"},
         "LimitMode": {"text"}, "PowerStatistic": {"text"}, "GainPoints": {"data", "list"},
         "SARBWAuto": {"boolean"}, "SAVBWAuto": {"boolean"}}
@@ -102,12 +115,16 @@ def walk_nodes(workflow):
 
 
 def workflow_dependencies(item):
-    """返回需要在本流程之前完成的测试项，以及各依赖的后台采样通道。"""
+    """返回外部依赖项及其所需的功耗通道、采样点。"""
     from autotesting.application.workflow_inputs import resolve_inputs
-    from autotesting.application.rf_test_steps import power_channels
+    from autotesting.application.rf_test_steps import power_channels, power_sample_point
     if item.step != "testWorkflowSteps":
-        return [(ref, power_channels(item) if item.step == "testPowerConsumptionSteps" else [])
-                for ref in item.parameters.get("CalcItem", [])] if item.step in {"testDeltSteps", "testPowerConsumptionSteps"} else []
+        if item.step == "testPowerConsumptionSteps":
+            return [WorkflowDependency(ref, tuple(power_channels(item)), power_sample_point(item))
+                    for ref in item.parameters.get("CalcItem", [])]
+        if item.step == "testDeltSteps":
+            return [WorkflowDependency(ref) for ref in item.parameters.get("CalcItem", [])]
+        return []
     workflow = item.parameters["Workflow"]
     values = resolve_inputs(workflow, item.parameters.get("WorkflowInputs"))
     dependencies = []
@@ -117,27 +134,33 @@ def workflow_dependencies(item):
     def visit(nodes, available):
         available = set(available)
         for node in nodes:
-            references, selected = [], []
+            references, selected, point = [], (), ""
             if node["action"] in {"module", "collect"}:
                 mapping = parameter_mapping(node["parameters"])
                 if node["action"] == "collect" or node["method"] in {"testDeltSteps", "testPowerConsumptionSteps"}:
                     try:
                         references = resolve_parameters(mapping.get("CalcItem", []), values)
                         channels = resolve_parameters(mapping.get("PowerChannels", []), values)
+                        point_value = resolve_parameters(mapping.get("PowerSamplePoint", ""), values)
                     except (KeyError, ConfigurationError) as exc:
-                        raise ConfigurationError("依赖项和功耗通道必须使用固定值或输入参数") from exc
+                        raise ConfigurationError("依赖项、功耗通道和采样点必须使用固定值或输入参数") from exc
                     if not isinstance(references, list) or not references or any(not isinstance(ref, str) or not ref for ref in references):
                         raise ConfigurationError("模块 CalcItem 必须是非空测试项 ID 列表")
                     needs_power = node["kind"] == "power" if node["action"] == "collect" else node["method"] == "testPowerConsumptionSteps"
-                    selected = power_channels(TestItem("check", {"PowerChannels": channels})) if needs_power else []
+                    if needs_power:
+                        params = TestItem(item.item_id, {"PowerChannels": channels, "PowerSamplePoint": point_value})
+                        point = power_sample_point(params)
+                        selected = () if point and channels == [] else tuple(power_channels(params))
             elif node["action"] in {"dependency_value", "dependency_values"}:
                 references = [node["reference"]]
             for reference in references:
                 if reference in internal_targets:
                     if reference not in available:
                         raise ConfigurationError(f"模块依赖 {reference} 必须在同一执行路径中先完成")
+                    if point:
+                        raise ConfigurationError(f"模块依赖 {reference} 只支持全程功耗采样")
                 else:
-                    dependencies.append((reference, selected))
+                    dependencies.append(WorkflowDependency(reference, selected, point))
             if node["action"] == "module":
                 available.add(node["target"])
             for key, _ in ACTIONS[node["action"]].branches:

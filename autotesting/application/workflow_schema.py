@@ -100,6 +100,13 @@ ACTIONS = {
     "power_output": Action("电源输出开关", (CHANNEL, Field("enabled", "开启通道输出", "bool", True))),
     "power_measure": Action("采集电源数值", (CHANNEL,
         Field("measurement", "测量类型", "choice", "power", (("功耗（W）", "power"), ("电压（V）", "voltage"), ("电流（A）", "current"))), TARGET)),
+    "power_sample": Action("记录功耗采样", (
+        Field("point", "采样点名称", "text", "带载功耗"),
+        Field("channels", "采样通道", "channels", [1]),
+        Field("count", "采样次数", default="1"),
+        Field("interval", "采样间隔", default="0.1", unit="s"),
+        Field("skip_disabled", "跳过关闭的通道", "bool", False),
+    ), category="电源", description="在此位置采集一轮或多轮功耗，供独立功耗统计项按名称读取。"),
     "scpi_write": Action("发送 SCPI 指令", (INSTRUMENT, COMMAND)),
     "scpi_query": Action("SCPI 查询数值", (INSTRUMENT, COMMAND, TARGET, UNIT)),
     "repeat": Action("循环：固定次数", (Field("count", "循环次数", default="1"), VARIABLE), (("body", "循环体"),)),

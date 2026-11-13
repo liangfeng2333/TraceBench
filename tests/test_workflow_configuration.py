@@ -47,6 +47,24 @@ class WorkflowConfigurationTest(unittest.TestCase):
         dialog.search.setText('退出循环');dialog.choose()
         self.assertEqual('break',dialog.selected_action)
 
+    def test_named_power_sampling_can_be_configured_in_both_flow_editors(self):
+        source = flow([action("power_sample"), action("output", expression="1")])
+        editor = WorkflowEditorDialog(source)
+        self.addCleanup(editor.close)
+        editor.tree.setCurrentItem(editor._items["1"])
+        editor._fields["point"].setText("带载")
+        editor._fields["channels"].fixed.setText("1, 2")
+        editor._fields["count"].setText("3")
+        sample = editor.build_workflow()["steps"][0]
+        self.assertEqual(("带载", [1, 2], "3"), (sample["point"], sample["channels"], sample["count"]))
+
+        editor = WorkflowEditorDialog(module_template("testPowerConsumptionSteps"))
+        self.addCleanup(editor.close)
+        editor.tree.setCurrentItem(editor._items["1.body.1"])
+        editor._fields["parameters"].power_point.fixed.setText(sample["point"])
+        collect = editor.build_workflow()["steps"][0]["body"][0]
+        self.assertEqual("带载", collect["parameters"]["PowerSamplePoint"])
+
     def test_value_sources_use_labels_units_and_typed_references(self):
         symbols={'freq':ValueType('number'),'peak':ValueType('number'),'enabled':ValueType('boolean')}
         editor=ValueEditor('1400',symbols,{'freq':'输入频率','peak':'峰值功率'},{'freq'},unit='MHz')

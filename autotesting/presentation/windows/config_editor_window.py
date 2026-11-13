@@ -20,12 +20,15 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QTableWidgetItem,
+    QVBoxLayout,
     QWidget,
 )
 
 from autotesting.application.rf_test_steps import POWER_STATISTICS
 from autotesting.application.workflow_schema import empty_workflow
-from autotesting.application.workflow_inputs import parse_input_form
+from autotesting.application.workflow_inputs import input_specs, parse_input_form, resolve_inputs, parse_input_text
+from autotesting.presentation.windows.batch_parameters_window import BatchParametersDialog
+from autotesting.presentation.windows.power_control_widget import PowerControlWidget
 from autotesting.presentation.windows.workflow_editor_window import WorkflowEditorDialog
 from autotesting.presentation.theme import set_role
 from autotesting.presentation.windows.feedback_widgets import DraftIndicator, EmptyState
@@ -68,6 +71,7 @@ PARAMETER_INFO = {
     "CalcItem": ("依赖测试项", "ID，逗号分隔"),
     "PowerStatistic": ("功耗统计方式", ""),
     "PowerChannels": ("功耗统计通道", "可单选或多选"),
+    "PowerSamplePoint": ("功耗采样点名称", "留空使用全程采样"),
     "PNOffsetsHz": ("相噪偏移频率", "Hz，逗号分隔"),
     "CarrierSearchTime": ("载波搜索超时", "秒"),
     "SettlingTime": ("稳定等待", "秒"),
@@ -164,11 +168,14 @@ class ConfigEditorDialog(QDialog):
         self._item_clipboard = None
         self._undo_history = ListUndoHistory(self._restore_item_state)
         self.ui.itemList.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.ui.itemList.setToolTip('Ctrl / Shift 多选；右侧编辑当前项；Ctrl+C / Ctrl+V / Ctrl+X / Delete 操作选中项；Ctrl+Z 撤销列表操作')
+        self.ui.itemList.setToolTip('Ctrl / Shift 多选；右侧编辑当前项后点击“同步参数”；Ctrl+C / Ctrl+V / Ctrl+X / Delete 操作选中项；Ctrl+Z 撤销')
         self.cut_item_button = QPushButton('剪切', self)
         self.paste_item_button = QPushButton('粘贴', self)
         self.ui.itemButtonsLayout.addWidget(self.cut_item_button, 2, 0)
         self.ui.itemButtonsLayout.addWidget(self.paste_item_button, 2, 1)
+        self.sync_parameters_button = QPushButton('同步参数…', self)
+        self.ui.itemButtonsLayout.addWidget(self.sync_parameters_button, 3, 0, 1, 2)
+        self.sync_parameters_button.clicked.connect(self.open_batch_parameters)
         self.cut_item_button.clicked.connect(self.cut_item)
         self.paste_item_button.clicked.connect(self.paste_item)
         self.list_actions = ListEditActions(self.ui.itemList, self.copy_item, self.paste_item,
@@ -185,16 +192,22 @@ class ConfigEditorDialog(QDialog):
             self.ui.stepControlsLayout.indexOf(self.ui.editWorkflowButton), self.manage_methods_button)
         self._method_entries = {}
         self._forms: Dict[str, Dict[str, object]] = {}
+        self.power_controls = {}
         for prefix in ("powerOn", "powerOff"):
-            combo = getattr(self.ui, f"{prefix}ChannelCombo")
-            for channel in range(1, 4):
-                combo.addItem(f"CH{channel}", channel)
+            host = getattr(self.ui, f"{prefix}ChannelsHost")
+            layout = QVBoxLayout(host)
+            layout.setContentsMargins(0, 0, 0, 0)
+            control = PowerControlWidget(host, configure=prefix == "powerOn")
+            layout.addWidget(control)
+            self.power_controls[prefix] = control
         self.ui.pathLabel.setText("配置文件：" + str(source_path).replace("\\", "/").rsplit("/", 1)[-1])
         self.ui.pathLabel.setToolTip(str(source_path))
         self.ui.projectNameEdit.setText(config.project.name)
         self.ui.versionEdit.setText(config.project.version)
         self.ui.descriptionEdit.setText(config.project.description)
         self.ui.editorSplitter.setSizes([260, 720])
+        self.ui.rootLayout.setStretchFactor(self.ui.editorSplitter, 1)
+        self.ui.detailsLayout.setStretchFactor(self.ui.parameterTable, 1)
         header = self.ui.parameterTable.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
@@ -305,13 +318,8 @@ class ConfigEditorDialog(QDialog):
         form["default_selected"] = self.ui.defaultSelectedCheckBox.isChecked()
         form["pause_on_failure"] = self.ui.pauseOnFailureCheckBox.isChecked()
         for key, prefix in (("PowerOn", "powerOn"), ("PowerOff", "powerOff")):
-            form[key] = {
-                **form[key],
-                "Enabled": getattr(self.ui, f"{prefix}CheckBox").isChecked(),
-                "Channel": getattr(self.ui, f"{prefix}ChannelCombo").currentData(),
-            }
-        form["PowerOn"]["Voltage"] = self.ui.powerOnVoltageEdit.text()
-        form["PowerOn"]["Current"] = self.ui.powerOnCurrentEdit.text()
+            form[key] = self.power_controls[prefix].raw_control(
+                getattr(self.ui, f"{prefix}CheckBox").isChecked())
         form["params"] = [
             (
                 str(self.ui.parameterTable.item(row, 0).data(Qt.ItemDataRole.UserRole)),
@@ -343,12 +351,7 @@ class ConfigEditorDialog(QDialog):
         for key, prefix in (("PowerOn", "powerOn"), ("PowerOff", "powerOff")):
             control = form[key] if form else PowerControl().to_mapping()
             getattr(self.ui, f"{prefix}CheckBox").setChecked(control["Enabled"])
-            combo = getattr(self.ui, f"{prefix}ChannelCombo")
-            combo.setCurrentIndex(combo.findData(control["Channel"]))
-        power_on = form["PowerOn"] if form else PowerControl().to_mapping()
-        self.ui.powerOnVoltageEdit.setText(str(power_on["Voltage"]))
-        current = power_on.get("Current")
-        self.ui.powerOnCurrentEdit.setText(str(current) if current is not None else "")
+            self.power_controls[prefix].set_control(control)
         if form:
             step = str(form["step"])
             reference = next((self._parse_value(key, value) for key, value in form["params"] if key == "WorkflowMethod"), None)
@@ -389,7 +392,90 @@ class ConfigEditorDialog(QDialog):
         single = count == 1 and current is not None and current.isSelected()
         self.ui.moveUpButton.setEnabled(single and self._can_move_item(-1))
         self.ui.moveDownButton.setEnabled(single and self._can_move_item(1))
-        self.ui.itemsLabel.setText(f'测试项目（已选中 {count} 项；右侧编辑当前项）')
+        self.sync_parameters_button.setEnabled(count > 1 and current is not None and current.isSelected())
+        self.ui.itemsLabel.setText(f'测试项目（已选中 {count} 项）')
+
+    def batch_parameter_options(self):
+        current = self._selected_id()
+        selected = [str(item.data(Qt.ItemDataRole.UserRole)) for item in self._selected_items()]
+        if current not in selected or len(selected) < 2:
+            raise ConfigurationError("请多选至少两个测试项，并将当前项作为参数来源")
+        self._capture_form(current)
+        source = self._forms[current]
+        common = set(dict(source['params'])) - STRUCTURED_PARAMETER_KEYS
+        for item_id in selected:
+            common.intersection_update(dict(self._forms[item_id]['params']))
+        options = [dict(key=('parameter', key), label=PARAMETER_INFO.get(key, (key, ''))[0], value=value)
+                   for key, value in source['params'] if key in common]
+        for key, field, label in (("DefaultSelected", "default_selected", "默认选中"),
+                                  ("PauseOnFailure", "pause_on_failure", "失败暂停"),
+                                  ("PowerOn", "PowerOn", "测试前电源配置"),
+                                  ("PowerOff", "PowerOff", "测试后电源配置")):
+            if key in {"DefaultSelected", "PauseOnFailure"} and any(i in BUTTON_TEST_IDS for i in selected):
+                continue
+            options.append(dict(key=('option', key), label=label, value=source[field]))
+        if all(self._forms[item_id]['step'] == 'testWorkflowSteps' for item_id in selected):
+            workflows = {item_id: self._parse_value('Workflow', dict(self._forms[item_id]['params']).get('Workflow', {}))
+                         for item_id in selected}
+            specs = {item_id: {spec['name']: spec for spec in input_specs(workflow)}
+                     for item_id, workflow in workflows.items()}
+            raw = self._parse_value('WorkflowInputs', dict(source['params']).get('WorkflowInputs', {}))
+            for name, spec in specs[current].items():
+                if all(name in specs[item_id] and all(spec.get(field) == specs[item_id][name].get(field)
+                       for field in ('type', 'unit', 'columns', 'control')) for item_id in selected):
+                    options.append(dict(key=('input', name), label='流程输入 · ' + spec.get('label', name),
+                                        value=raw.get(name, spec['default'])))
+        return options
+
+    def sync_selected_parameters(self, keys):
+        options = {option['key']: option for option in self.batch_parameter_options()}
+        keys = list(dict.fromkeys(tuple(key) for key in keys))
+        if not keys or any(key not in options for key in keys):
+            raise ConfigurationError("请选择所有选中测试项共有且类型一致的参数")
+        state = self._item_state()
+        updated = deepcopy(self._forms)
+        selected = [str(item.data(Qt.ItemDataRole.UserRole)) for item in self._selected_items()]
+        for item_id in selected:
+            target = updated[item_id]
+            params = dict(target['params'])
+            for kind, key in keys:
+                value = deepcopy(options[(kind, key)]['value'])
+                if kind == 'parameter':
+                    # 先校验 YAML/串口等参数格式，失败时不修改任何草稿。
+                    self._parse_value(key, value)
+                    params[key] = value
+                elif kind == 'option':
+                    field = {'DefaultSelected': 'default_selected', 'PauseOnFailure': 'pause_on_failure'}.get(key, key)
+                    if key in {'PowerOn', 'PowerOff'}:
+                        value = self._parse_power_control(value, item_id, key).to_mapping()
+                    target[field] = value
+                    target['explicit_option_keys'].add(key)
+                else:
+                    workflow = self._parse_value('Workflow', params['Workflow'])
+                    spec = next(spec for spec in input_specs(workflow) if spec['name'] == key)
+                    value = parse_input_text(spec, value)
+                    overrides = self._parse_value('WorkflowInputs', params.get('WorkflowInputs', {}))
+                    overrides[key] = value
+                    # 明确写入默认值，避免不同方法默认值导致同步后数值不一致。
+                    params['WorkflowInputs'] = overrides
+            if any(kind == 'input' for kind, _ in keys):
+                workflow = self._parse_value('Workflow', params['Workflow'])
+                params['WorkflowInputs'] = parse_input_form(workflow, params['WorkflowInputs'])
+                resolve_inputs(workflow, params['WorkflowInputs'])
+            target['params'] = list(params.items())
+        self._forms = updated
+        self._show_form(self._selected_id())
+        self._remember_item_edit('同步参数', state)
+
+    def open_batch_parameters(self):
+        try:
+            options = self.batch_parameter_options()
+            dialog = BatchParametersDialog(str(self._forms[self._selected_id()]['name']),
+                                           len(self._selected_items()), options, self)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self.sync_selected_parameters(dialog.selected_keys())
+        except (ConfigurationError, yaml.YAMLError) as exc:
+            QMessageBox.warning(self, "参数未同步", str(exc))
 
     def _item_state(self):
         current = self._selected_id()
@@ -884,6 +970,8 @@ class ConfigEditorDialog(QDialog):
         selected = self.ui.stepCombo.currentData()
         is_workflow = selected == "testWorkflowSteps" or selected in self._method_entries
         allowed = set(PARAMETER_INFO) - STRUCTURED_PARAMETER_KEYS
+        if selected != "testPowerConsumptionSteps":
+            allowed.discard("PowerSamplePoint")
         if is_workflow:
             allowed = {"InstrumentInitialization", *SERIAL_COMMAND_KEYS}
             workflow = next((self.ui.parameterTable.cellWidget(row, 1).workflow
@@ -947,6 +1035,8 @@ class ConfigEditorDialog(QDialog):
         if key in SERIAL_COMMAND_KEYS:
             return [command.hex(" ").upper() for command in parse_serial_commands(text)]
         value = text.strip()
+        if key == "PowerSamplePoint":
+            return value
         if key == "CalcItem":
             return [member.strip() for member in value.replace("，", ",").split(",") if member.strip()]
         if key in {"PNOffsetsHz", "idealValue", "LowerLimit", "UpperLimit", "PowerChannels"}:
@@ -984,21 +1074,7 @@ class ConfigEditorDialog(QDialog):
                 if not selected or key in form["explicit_option_keys"]:
                     parameters[key] = selected
             for key in ("PowerOn", "PowerOff"):
-                control = dict(form[key])
-                try:
-                    control["Voltage"] = float(control["Voltage"])
-                except (TypeError, ValueError) as exc:
-                    raise ConfigurationError(f"测试项 {item_id} 的 {key} 电压必须为数值（V）") from exc
-                current = control.get("Current")
-                if isinstance(current, str) and not current.strip():
-                    current = None
-                if current is not None:
-                    try:
-                        current = float(current)
-                    except (TypeError, ValueError) as exc:
-                        raise ConfigurationError(f"测试项 {item_id} 的 {key} 限流必须为数值（A）") from exc
-                control["Current"] = current
-                parsed = PowerControl.from_mapping(control)
+                parsed = self._parse_power_control(form[key], item_id, key)
                 if parsed != PowerControl() or key in form["explicit_option_keys"]:
                     parameters[key] = parsed.to_mapping()
             items.append(TestItem(item_id, parameters))
@@ -1026,6 +1102,21 @@ class ConfigEditorDialog(QDialog):
             deepcopy(self._original.project.extra),
         )
         return ProjectConfig(project, items, deepcopy(self._original.extra))
+
+    @staticmethod
+    def _parse_power_control(raw, item_id, key):
+        control = deepcopy(raw)
+        for entry in control.get("Channels", [control]):
+            for field, label in (("Voltage", "电压"), ("Current", "限流")):
+                value = entry.get(field, 0.0 if field == "Voltage" else None)
+                if field == "Current" and (value is None or isinstance(value, str) and not value.strip()):
+                    entry.pop(field, None)
+                    continue
+                try:
+                    entry[field] = float(value)
+                except (TypeError, ValueError) as exc:
+                    raise ConfigurationError(f"测试项 {item_id} 的 {key} CH{entry.get('Channel', 1)} {label}必须为数值") from exc
+        return PowerControl.from_mapping(control)
 
     def save(self) -> None:
         try:

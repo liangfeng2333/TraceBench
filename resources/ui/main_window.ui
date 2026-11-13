@@ -843,6 +843,7 @@
     <addaction name="actionNewConfig" />
     <addaction name="actionEditConfig" />
     <addaction name="separator" />
+    <addaction name="actionManageProjects" />
     <addaction name="actionManageMethods" />
     <addaction name="separator" />
     <addaction name="actionExportResults" />
@@ -915,6 +916,11 @@
    </property>
    <property name="toolTip">
     <string>将本机项目库中的全部项目导出为一个 YAML 副本</string>
+   </property>
+  </action>
+  <action name="actionManageProjects">
+   <property name="text">
+    <string>管理项目配置...</string>
    </property>
   </action>
   <action name="actionManageMethods">
