@@ -9,6 +9,7 @@ from drivers.keysight_n9020a import KeysightN9020A
 from drivers.keysight_n9030a import KeysightN9030A
 from drivers.pyvisa_connector import PyVisaConnectionError, PyVisaInstrumentConnector
 from drivers.rigol_dp832 import RigolDP832
+from drivers.rohde_schwarz_fsv3030 import RohdeSchwarzFSV3030
 from drivers.scpi_instrument import (
     InstrumentDriverError,
     InstrumentIdentity,
@@ -27,6 +28,7 @@ __all__ = [
     "PyVisaConnectionError",
     "PyVisaInstrumentConnector",
     "RigolDP832",
+    "RohdeSchwarzFSV3030",
     "SpectrumMarker",
     "SupportedInstrumentDriverFactory",
     "UniTUDP3305SE",

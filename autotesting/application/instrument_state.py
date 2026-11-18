@@ -3,6 +3,7 @@
 from threading import RLock
 
 from autotesting.application.instrument_test_session import InstrumentTestSession
+from drivers.scpi_instrument import PhaseNoiseDataNotReady, SpectrumMarkerDataNotReady
 
 
 class InstrumentStateManager:
@@ -224,6 +225,9 @@ class _TrackedInstrument:
                     if name == "single_sweep":
                         self.cache.pop(("set_continuous_sweep", None), None)
                     return result
+                except (PhaseNoiseDataNotReady, SpectrumMarkerDataNotReady):
+                    # 读数未就绪不代表配置丢失；保留模式和标记，供流程重读。
+                    raise
                 except Exception:
                     self.invalidate("仪器操作失败")
                     raise

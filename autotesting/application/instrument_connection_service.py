@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Protocol, Tuple, Union, 
 from autotesting.domain.instrument_discovery import DiscoveredInstrument, InstrumentScanResult, InstrumentTypeProbeResult
 
 if TYPE_CHECKING:
+    from autotesting.application.rf_test_steps import SpectrumAnalyzer
     from drivers.agilent_e8251a import AgilentE8251A
-    from drivers.keysight_n9020a import KeysightN9020A
     from drivers.rigol_dp832 import RigolDP832
     from drivers.unit_udp3305s_e import UniTUDP3305SE
 
@@ -226,9 +226,9 @@ class InstrumentConnectionService:
         """取得使用 E8251A 兼容指令集的信号源驱动。"""
         return cast("AgilentE8251A", self.session("signal_source"))
 
-    def spectrum_analyzer(self) -> "KeysightN9020A":
-        """取得使用 N9020A 兼容指令集的频谱仪驱动。"""
-        return cast("KeysightN9020A", self.session("spectrum_analyzer"))
+    def spectrum_analyzer(self) -> "SpectrumAnalyzer":
+        """取得当前连接的频谱仪驱动。"""
+        return cast("SpectrumAnalyzer", self.session("spectrum_analyzer"))
 
     def power_supply(self) -> "Union[UniTUDP3305SE, RigolDP832]":
         """取得使用 UDP3305S-E 或 DP832 兼容指令集的电源驱动。"""

@@ -2,6 +2,8 @@
 
 import math
 from dataclasses import dataclass
+from functools import lru_cache
+from statistics import median
 from typing import Optional, Tuple
 
 
@@ -27,7 +29,12 @@ class ResultCurves:
 METHODS = (
     ("raw", "原始折线"), ("linear", "线性插值"), ("pchip", "保形三次插值"),
     ("spline", "自然三次样条"), ("polynomial", "多项式拟合"), ("average", "移动平均"),
+    ("savitzky_golay", "Savitzky–Golay"), ("robust_lowess", "Robust LOWESS"),
 )
+
+DEGREE_METHODS = {"polynomial", "savitzky_golay"}
+# 窗口点数：(最小值、最大值、默认值)，在界面和算法之间共用。
+WINDOW_SETTINGS = {"average": (3, 21, 3), "savitzky_golay": (3, 21, 7), "robust_lowess": (5, 101, 11)}
 
 
 def curve_segments(values, unit):
@@ -91,14 +98,8 @@ def _spline_second_derivatives(x, y):
     return second
 
 
-def _polynomial(points, degree):
-    # 横坐标归一化后，用两轮正交化 QR 求最小二乘，避免正规方程放大误差。
-    degree = min(degree, len(points) - 1)
-    center = (points[0][0] + points[-1][0]) / 2
-    radius = (points[-1][0] - points[0][0]) / 2
-    x = [(point[0] - center) / radius for point in points]
-    baseline = sum(point[1] for point in points) / len(points)
-    y = [point[1] - baseline for point in points]
+def _polynomial_qr(x, degree):
+    # 对归一化坐标用两轮正交化 QR，避免正规方程放大误差。
     q, r = [], [[0.0] * (degree + 1) for _ in range(degree + 1)]
     for column in range(degree + 1):
         vector = [value ** column for value in x]
@@ -112,6 +113,17 @@ def _polynomial(points, degree):
             raise ValueError("数据不足以进行该阶多项式拟合，请降低阶数")
         r[column][column] = norm
         q.append([value / norm for value in vector])
+    return q, r
+
+
+def _polynomial(points, degree):
+    degree = min(degree, len(points) - 1)
+    center = (points[0][0] + points[-1][0]) / 2
+    radius = (points[-1][0] - points[0][0]) / 2
+    x = [(point[0] - center) / radius for point in points]
+    baseline = sum(point[1] for point in points) / len(points)
+    y = [point[1] - baseline for point in points]
+    q, r = _polynomial_qr(x, degree)
     coefficients = [sum(a * b for a, b in zip(basis, y)) for basis in q]
     for i in range(degree, -1, -1):
         coefficients[i] = (coefficients[i] - sum(r[i][j] * coefficients[j]
@@ -125,14 +137,106 @@ def _polynomial(points, degree):
     return result
 
 
-def smooth_curve(points, method="raw", degree=2, window=3):
+@lru_cache(maxsize=128)
+def _sg_weights(x, degree):
+    # 等间距时，同形窗口可重用求值权重。非均匀坐标仍独立求解。
+    while True:
+        try:
+            q, r = _polynomial_qr(x, degree)
+            break
+        except ValueError:
+            if degree == 0:
+                raise
+            degree -= 1
+    # 在归一化坐标零点求值：R.T * z = [1, 0, ...]，权重为 Q * z。
+    z = []
+    for i in range(degree + 1):
+        z.append(((1 if i == 0 else 0) - sum(r[j][i] * value for j, value in enumerate(z))) / r[i][i])
+    return tuple(sum(a * b for a, b in zip(z, column)) for column in zip(*q))
+
+
+def _savitzky_golay(points, degree, window):
+    count = min(window, len(points))
+    count -= count % 2 == 0
+    if count <= degree + 1:
+        # 短窗口的最高可用阶数会恰好经过每个采样点。
+        return points
+    result = []
+    for i, (x, y) in enumerate(points):
+        # 首尾使用同一个完整窗口，在当前点求值，不填充或外推。
+        left = max(0, min(i - count // 2, len(points) - count))
+        neighbors = points[left:left + count]
+        radius = max(x - neighbors[0][0], neighbors[-1][0] - x)
+        coordinates = tuple((position - x) / radius for position, _ in neighbors)
+        weights = _sg_weights(coordinates, degree)
+        result.append((x, y + sum(weight * (value - y) for weight, (_, value) in zip(weights, neighbors))))
+    return result
+
+
+def _lowess_fit(x, y, start, end, radius, target, robustness, fallback):
+    # 按横坐标距离使用 tricube 权重，再乘以残差权重。
+    samples = []
+    for j in range(start, end):
+        offset = (x[j] - x[target]) / radius
+        weight = (1 - abs(offset) ** 3) ** 3 * robustness[j]
+        if weight > 0:
+            samples.append((offset, y[j], weight))
+    total = sum(weight for _, _, weight in samples)
+    if total == 0:
+        return fallback
+    mean_x = sum(offset * weight for offset, _, weight in samples) / total
+    mean_y = sum(value * weight for _, value, weight in samples) / total
+    variance = sum(weight * (offset - mean_x) ** 2 for offset, _, weight in samples)
+    if variance == 0:
+        return mean_y
+    covariance = sum(weight * (offset - mean_x) * (value - mean_y) for offset, value, weight in samples)
+    return mean_y - mean_x * covariance / variance
+
+
+def _robust_lowess(points, window):
+    x, y = zip(*points)
+    count = min(window, len(points))
+    if count < 3:
+        return points
+    neighborhoods = []
+    start = 0
+    for target in x:
+        # 横坐标有序时，最近的 count 个点构成一个只向右移动的窗口。
+        while start + count < len(x) and x[start + count] - target < target - x[start]:
+            start += 1
+        end = start + count
+        neighborhoods.append((start, end, max(target - x[start], x[end - 1] - target)))
+
+    robustness = [1.0] * len(points)
+    fitted = y
+    tolerance = 16 * math.ulp(max(map(abs, y)))
+    # 初次局部线性拟合后，最多三轮 bisquare 残差重加权。中位数为零时
+    # 仍可排除孤立尖点；用浮点容差避免误删直线上的点。
+    for iteration in range(4):
+        fitted = [_lowess_fit(x, y, start, end, radius, i, robustness, fitted[i])
+                  for i, (start, end, radius) in enumerate(neighborhoods)]
+        if iteration == 3:
+            break
+        residuals = [abs(raw - fit) for raw, fit in zip(y, fitted)]
+        if max(residuals) <= tolerance:
+            break
+        cutoff = max(6 * median(residuals), tolerance)
+        robustness = [(1 - (residual / cutoff) ** 2) ** 2 if residual < cutoff else 0.0
+                      for residual in residuals]
+    return list(zip(x, fitted))
+
+
+def smooth_curve(points, method="raw", degree=2, window=None):
     """对单个连续数据段处理；类别轴位置视作等间隔，不向数据范围外推。"""
     if method not in dict(METHODS):
         raise ValueError("未知曲线处理方式")
     if not 1 <= degree <= 5 or int(degree) != degree:
         raise ValueError("拟合阶数必须为 1～5 的整数")
-    if not 3 <= window <= 21 or int(window) != window or window % 2 != 1:
-        raise ValueError("移动平均窗口必须为 3～21 的奇数")
+    minimum, maximum, default = WINDOW_SETTINGS.get(method, WINDOW_SETTINGS["average"])
+    window = default if window is None else window
+    if not minimum <= window <= maximum or int(window) != window or window % 2 != 1:
+        raise ValueError(f"窗口点数必须为 {minimum}～{maximum} 的奇数")
+    window = int(window)
     points = list(points)
     if any(not math.isfinite(x) or not math.isfinite(y) for x, y in points):
         raise ValueError("曲线包含非有限数值")
@@ -146,6 +250,10 @@ def smooth_curve(points, method="raw", degree=2, window=3):
                  / len(points[max(0, i - radius):i + radius + 1])) for i, (x, _) in enumerate(points)]
     if method == "polynomial":
         result = _polynomial(points, int(degree))
+    elif method == "savitzky_golay":
+        result = _savitzky_golay(points, int(degree), window)
+    elif method == "robust_lowess":
+        result = _robust_lowess(points, window)
     else:
         x, y = [p[0] for p in points], [p[1] for p in points]
         slopes = _pchip_slopes(x, y) if method == "pchip" else None

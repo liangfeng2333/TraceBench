@@ -1,6 +1,18 @@
-"""Agilent/Keysight 仪器系列识别，供协议选择共用。"""
+"""仪器厂商和频谱仪系列识别，供协议选择共用。"""
 
 import re
+
+
+def is_rohde_schwarz(manufacturer: str) -> bool:
+    normalized = re.sub(r"[^A-Z0-9]", "", manufacturer.upper())
+    return normalized in {"RS", "RSGMBH"} or normalized.startswith(("ROHDESCHWARZ", "ROHDEANDSCHWARZ"))
+
+
+def is_rohde_schwarz_spectrum_analyzer(identity) -> bool:
+    model = re.sub(r"[\s-]+", "", identity.model.upper())
+    return is_rohde_schwarz(identity.manufacturer) and bool(re.fullmatch(
+        r"(?:FSV[AR]?|FSWP?|FSP|FSU|FSQ|FSG|FSL|FPL|FPH|FSH|FPC|FPS|FSC)\d+", model
+    ))
 
 
 def spectrum_family(identity):

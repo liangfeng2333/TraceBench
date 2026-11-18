@@ -23,6 +23,8 @@ steps:
     seconds: PhaseNoiseApplicationTime
   - action: analyzer_log_plot
     seconds: PhaseNoiseConfigTime
+  - action: analyzer_carrier_frequency
+    frequency: SSFreq
   - action: analyzer_decades
     enabled: true
   - action: analyzer_averaging

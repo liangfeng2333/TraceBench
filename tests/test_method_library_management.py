@@ -13,7 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
-from autotesting.application.method_templates import workflow_digest, validate_method_reference
+from autotesting.application.method_templates import builtin_methods, workflow_digest, validate_method_reference
 from autotesting.application.rf_test_steps import TestExecutionContext
 from autotesting.application.workflow_test_step import WorkflowTestStep
 from autotesting.domain.models import ConfigurationError, ProjectConfig, ProjectInfo
@@ -137,7 +137,7 @@ class MethodLibraryWidgetTest(MethodLibraryTestCase):
         self.assertEqual([], self.users())
         self.assertEqual(0, manager.method_list.count())
         self.assertFalse(manager.delete_button.isEnabled())
-        self.assertEqual(10, len(self.library.entries()))
+        self.assertEqual(len(builtin_methods()), len(self.library.entries()))
 
     def test_delete_refreshes_dropdown_preserves_draft_and_reopens_deleted_project_snapshot(self):
         first = self.library.publish(flow([action("output", expression="7")]))

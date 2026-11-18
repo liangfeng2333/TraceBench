@@ -2,14 +2,15 @@
 
 import math
 import re
-import time
 from typing import Callable, List, Optional
 
+from drivers.instrument_profiles import spectrum_family
 from drivers.pyvisa_connector import VisaResource
 from drivers.spectrum_analysis import SpectrumAnalysisMixin, integer_parameter
 from drivers.scpi_instrument import (
     InstrumentDriverError,
     InstrumentIdentity,
+    PhaseNoiseDataNotReady,
     ScpiInstrument,
     SpectrumMarker,
     format_number,
@@ -32,7 +33,6 @@ class KeysightN9020A(SpectrumAnalysisMixin, ScpiInstrument):
         self.write("INST:SEL SA")
 
     def get_auto_calibration_mode(self) -> Optional[str]:
-        from drivers.instrument_profiles import spectrum_family
         if self._identity is not None and spectrum_family(self._identity) is None:
             return None
         value = self.query("CAL:AUTO?").strip().upper()
@@ -59,6 +59,10 @@ class KeysightN9020A(SpectrumAnalysisMixin, ScpiInstrument):
     def configure_phase_noise_log_plot(self) -> None:
         self.write("CONF:LPL")
 
+    def set_phase_noise_carrier_frequency_hz(self, frequency_hz: float) -> None:
+        frequency = require_range("N9020A 载波频率(Hz)", frequency_hz, 10, 50e9)
+        self.write(f"SENS:FREQ:CARR {format_number(frequency)} HZ")
+
     def set_phase_noise_decade_table(self, enabled: bool) -> None:
         self.write(f"CALC:LPLOT:DECADE:TABLE {'ON' if enabled else 'OFF'}")
 
@@ -70,52 +74,31 @@ class KeysightN9020A(SpectrumAnalysisMixin, ScpiInstrument):
         check_cancelled: Optional[Callable[[], None]] = None,
     ) -> None:
         """搜索载波，轮询 OPC 完成事件；超时或状态异常时停止流程。"""
-        timeout = require_range("N9020A 载波搜索超时(s)", timeout_seconds, 0.001, 3600.0)
         with self._io_lock:
-            deadline = time.monotonic() + timeout
-            previous_timeout = self._resource.timeout
-
-            def check_remaining():
+            # 已识别的 X 系列支持该事件寄存器；不向未知兼容机型发送额外命令。
+            check_signal = self._identity is not None and spectrum_family(self._identity) == "x_series"
+            if check_signal:
+                require_range("载波搜索超时(s)", timeout_seconds, 0.001, 3600.0)
                 if check_cancelled is not None:
                     check_cancelled()
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise InstrumentDriverError(f"N9020A 载波搜索超时（{timeout:g} s），未收到仪器完成确认")
-                self._resource.timeout = max(1, math.floor(remaining * 1000))
-                return remaining
+                self._phase_noise_signal_events()  # 读后清零，只检查本次搜索产生的事件。
+            self._wait_for_scpi_operation("FREQ:CARR:SEAR", "N9020A 载波搜索", timeout_seconds, check_cancelled)
+            if check_signal and self._phase_noise_signal_events() & (1 << 4):
+                raise InstrumentDriverError("相噪载波缺失或不正确，请检查待测件、RF 接线及输出电平")
+            if self._identity is not None and self._identity.model.upper() == "N9010A":
+                carrier = self.query_float("SENS:FREQ:CARR?")
+                # EXA 实测无 RF 时可能回落到 10 MHz，且不再报告新的载波缺失事件。
+                if math.isclose(carrier, 10e6, rel_tol=0, abs_tol=1):
+                    raise InstrumentDriverError(
+                        "N9010A 自动搜索落在 10 MHz，无法确认相噪载波；请检查待测件输出和 RF 接线"
+                    )
 
-            def event_status():
-                check_remaining()
-                response = self.query("*ESR?")
-                check_remaining()
-                try:
-                    status = int(response)
-                except ValueError as exc:
-                    raise InstrumentDriverError(f"N9020A 载波搜索状态响应异常: {response}") from exc
-                if not 0 <= status <= 255:
-                    raise InstrumentDriverError(f"N9020A 载波搜索状态响应异常: {response}")
-                return status
-
-            try:
-                # ESR 为读后清零：先清掉上一次的 OPC，再等待本次搜索的完成事件。
-                # 使用 *OPC 而非阻塞的 *OPC?，避免超时后留下迟到的完成响应。
-                event_status()
-                check_remaining()
-                self.write("FREQ:CARR:SEAR;*OPC")
-                while True:
-                    status = event_status()
-                    if status & 0x3C:
-                        raise InstrumentDriverError(f"N9020A 载波搜索失败（ESR={status}），仪器报告命令或执行错误")
-                    if status & 1:
-                        return
-                    time.sleep(min(0.05, check_remaining()))
-            except InstrumentDriverError as exc:
-                cause = exc.__cause__
-                if isinstance(cause, TimeoutError) or getattr(cause, "error_code", None) == -1073807339:
-                    raise InstrumentDriverError(f"N9020A 载波搜索通信超时（上限 {timeout:g} s），未收到仪器完成确认") from exc
-                raise
-            finally:
-                self._resource.timeout = previous_timeout
+    def _phase_noise_signal_events(self) -> int:
+        response = self.query("STAT:QUES:INT:SIGN:EVEN?")
+        try:
+            return int(response)
+        except ValueError as exc:
+            raise InstrumentDriverError(f"相噪载波状态响应异常: {response!r}") from exc
 
     def phase_noise_marker_at(self, offset_hz: float, marker: int = 1) -> float:
         """读取 Log Plot 指定频偏处的相噪值，单位为 dBc/Hz。"""
@@ -132,7 +115,13 @@ class KeysightN9020A(SpectrumAnalysisMixin, ScpiInstrument):
 
     def read_phase_noise_marker(self, marker: int = 1) -> float:
         marker_number = self._validate_marker(marker)
-        return self.query_float(f"CALC:LPL:MARK{marker_number}:Y?")
+        command = f"CALC:LPL:MARK{marker_number}:Y?"
+        value = self.query_float(command)
+        if value in {9.91e37, -1.797693135e308}:
+            raise PhaseNoiseDataNotReady(f"{self.MODEL} 相噪数据未就绪 [{command}]: {value:g}")
+        if not math.isfinite(value) or abs(value) > 1e15:
+            raise InstrumentDriverError(f"{self.MODEL} 相噪读数无效 [{command}]: {value:g}")
+        return value
 
     def set_center_frequency_hz(self, frequency_hz: float) -> None:
         frequency = require_range("N9020A 中心频率(Hz)", frequency_hz, 10.0, 50000000000.0)
@@ -211,7 +200,7 @@ class KeysightN9020A(SpectrumAnalysisMixin, ScpiInstrument):
             return self._read_marker(marker_number)
 
     def _read_marker(self, marker: int) -> SpectrumMarker:
-        return SpectrumMarker(self.query_float(f"CALC:MARK{marker}:X?"), self.query_float(f"CALC:MARK{marker}:Y?"))
+        return self._query_spectrum_marker(f"CALC:MARK{marker}")
 
     def read_marker_frequency_hz(self, marker: int = 1) -> float:
         """读取现有标记的绝对频率。Delta 模式的 X 值需要加上参考标记的频率。"""

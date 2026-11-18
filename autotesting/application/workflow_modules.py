@@ -185,7 +185,8 @@ def workflow_columns(item):
         result=[]
         for node in nodes:
             if node["action"]=="sample" and node.get("display")=="column":
-                result.append((node["column_key"],node["label"] or item.name,"column_key",node["column_key"]))
+                label = node["label"].replace("{item_name}", item.name) or item.name
+                result.append((node["column_key"],label,"column_key",node["column_key"]))
             elif node["action"]=="sample" and node.get("display")=="points":
                 loop=next((parent for parent in reversed(parents) if parent["action"]=="for_table" and node["column"].startswith(parent["variable"]+"_")),None)
                 if loop is None:raise ConfigurationError("按测量点展开结果列需要放在表格循环内，并选择当前行的数值列")

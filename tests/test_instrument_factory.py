@@ -11,6 +11,7 @@ from drivers.instrument_factory import SupportedInstrumentDriverFactory
 from drivers.keysight_n9020a import KeysightN9020A
 from drivers.keysight_n9030a import KeysightN9030A
 from drivers.rigol_dp832 import RigolDP832
+from drivers.rohde_schwarz_fsv3030 import RohdeSchwarzFSV3030
 from drivers.unit_udp3305s_e import UniTUDP3305SE
 from tests.test_instrument_drivers import FakeVisaResource
 
@@ -32,6 +33,7 @@ class SupportedInstrumentDriverFactoryTest(unittest.TestCase):
             ("signal_source", "Agilent Technologies,E8251A,US1,A.01", AgilentE8251A),
             ("spectrum_analyzer", "Agilent Technologies,N9020A,MY1,A.02", KeysightN9020A),
             ("spectrum_analyzer", "Agilent Technologies,N9030A,MY1,A.14.54", KeysightN9030A),
+            ("spectrum_analyzer", "Rohde&Schwarz,FSV3030,1330.5000K30/100001,2.50", RohdeSchwarzFSV3030),
             ("power_supply", "UNI-T,UDP3305S-E,PS1,1.0", UniTUDP3305SE),
             ("power_supply", "RIGOL TECHNOLOGIES,DP832,DP1,1.0", RigolDP832),
         )
@@ -55,6 +57,10 @@ class SupportedInstrumentDriverFactoryTest(unittest.TestCase):
         cases = (
             ("signal_source", "OTHER,SG-1000,1,1", AgilentE8251A),
             ("spectrum_analyzer", "OTHER,SA-1000,1,1", KeysightN9020A),
+            ("spectrum_analyzer", "Rohde & Schwarz,FSW26,1,1", RohdeSchwarzFSV3030),
+            ("spectrum_analyzer", "R&S,FSV-30,1,1", RohdeSchwarzFSV3030),
+            ("spectrum_analyzer", "RS,FSV3050,1,1", RohdeSchwarzFSV3030),
+            ("spectrum_analyzer", "ROHDE & SCHWARZ GmbH & Co. KG,UNKNOWN,1,1", RohdeSchwarzFSV3030),
             ("power_supply", "OTHER,PS-1000,1,1", RigolDP832),
             ("power_supply", "RIGOL TECHNOLOGIES,DP999,1,1", RigolDP832),
             ("power_supply", "UNI-T,UDP9999,1,1", UniTUDP3305SE),
@@ -64,6 +70,25 @@ class SupportedInstrumentDriverFactoryTest(unittest.TestCase):
                 driver = self.factory.create(role, FakeVisaResource({"*IDN?": idn}))
                 self.assertIsInstance(driver, expected_class)
                 self.assertEqual(idn, driver.identity.raw)
+
+    def test_discovery_uses_model_to_classify_rohde_schwarz_instruments(self) -> None:
+        self.assertEqual("spectrum_analyzer", self.factory.identify_role("R&S,FSV3030,1,1"))
+        self.assertEqual("spectrum_analyzer", self.factory.identify_role("Rohde&Schwarz,FSVA3050,1,1"))
+        self.assertEqual("signal_source", self.factory.identify_role("Rohde&Schwarz,SMB100B,1,1"))
+        self.assertIsNone(self.factory.identify_role("Rohde&Schwarz,UNKNOWN,1,1"))
+        source = self.factory.create("signal_source", FakeVisaResource({"*IDN?": "Rohde&Schwarz,SMB100B,1,1"}))
+        self.assertIsInstance(source, AgilentE8251A)
+
+    def test_service_selects_rohde_schwarz_command_profile(self) -> None:
+        resource = FakeVisaResource({"*IDN?": "Rohde&Schwarz,FPL1007,1,1"})
+        service = InstrumentConnectionService(FakeConnector(resource), self.factory)
+
+        state = service.connect("spectrum_analyzer", "192.168.1.2")
+        service.spectrum_analyzer().select_spectrum_analyzer()
+
+        self.assertEqual("FPL1007", state.model_name)
+        self.assertEqual("RohdeSchwarzFSV3030", state.command_profile)
+        self.assertEqual(["INST:SEL SAN"], resource.writes)
 
     def test_allows_configuring_the_unknown_power_supply_command_set(self) -> None:
         factory = SupportedInstrumentDriverFactory(

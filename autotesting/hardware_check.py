@@ -14,6 +14,7 @@ def run_hardware_check(report_path, addresses):
     from drivers.instrument_factory import SupportedInstrumentDriverFactory
     from drivers.instrument_profiles import spectrum_family
     from drivers.pyvisa_connector import PyVisaInstrumentConnector
+    from drivers.rohde_schwarz_fsv3030 import RohdeSchwarzFSV3030
 
     destination = Path(report_path).resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -38,7 +39,9 @@ def run_hardware_check(report_path, addresses):
                 elif role == 'spectrum_analyzer':
                     commands = ['INST:SEL?', 'SENS:FREQ:STAR?', 'SENS:FREQ:STOP?',
                                 'SENS:SWE:POIN?', 'FORM:DATA?', 'INIT:CONT?', 'UNIT:POW?']
-                    if spectrum_family(driver.identity) == 'psa_esa':
+                    if isinstance(driver, RohdeSchwarzFSV3030):
+                        commands.append('DISP:TRAC1:MODE?')
+                    elif spectrum_family(driver.identity) == 'psa_esa':
                         commands.append('TRAC1:MODE?')
                     else:
                         commands.extend(['CONF?', 'TRAC1:UPD?', 'TRAC1:TYPE?'])

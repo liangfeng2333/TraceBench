@@ -25,8 +25,10 @@ def run_release_check(report_path):
 
         report['version'] = __version__
         entries = builtin_methods()
-        assert len(entries) == 10
-        assert {entry['version'] for entry in entries} == {1}
+        assert len(entries) == 11
+        assert {e['id']: e['version'] for e in entries if e['version'] != 1} == {
+            'builtin.testPowerWithConsumption': 4,
+        }
         for entry in entries:
             validate_workflow(entry['workflow'])
         report['methods'] = [{'name': e['name'], 'version': e['version'],
@@ -60,6 +62,7 @@ def run_release_check(report_path):
                 application.app.processEvents()
                 assert application.config_service.project_names == ('Demo-LNB', 'Demo-BUC')
                 assert len(application.config_service.config.test_items) == 32
+                assert [len(c.test_items) for c in application.config_service.configs] == [32, 22]
                 report['projects'] = [c.project.name for c in application.config_service.configs]
                 assert application.main_window.ui.tableWidget.rowCount() == 0
                 application.main_window.grab().save(str(report_path.with_suffix('.png')))

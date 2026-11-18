@@ -107,6 +107,8 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                         continue
                     if kind == "power_sample" and field.key == "skip_disabled" and field.key not in node:
                         continue
+                    if field.optional and field.key not in node:
+                        continue
                     if field.key not in node:
                         raise ConfigurationError(f"缺少参数: {field.label}")
                     if not spectrum_field_active(kind, field.key, node.get("mode")):
@@ -171,6 +173,15 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                         raise ConfigurationError(f"功耗采样点名称重复: {point}")
                     power_points.add(point)
                     validate_power_sampling(expressions["count"].constant, expressions["interval"].constant)
+                    if node.get("totals_target"):
+                        target = variable_name(node["totals_target"])
+                        if target in inputs or target in runtime_values:
+                            raise ConfigurationError("输入参数只读，请使用独立的内部变量保存结果")
+                        if target in known:
+                            require_type(known[target], "list")
+                        known[target] = ValueType("list")
+                if kind == "result" and type(node.get("show_primary", False)) is not bool:
+                    raise ConfigurationError("同时显示主结果列必须为开关值")
                 if kind in SPECIAL_INSTRUMENT_ACTIONS:
                     constants = {key: info.constant for key, info in expressions.items() if info.constant is not UNKNOWN}
                     constants.update({field.key: node[field.key] for field in spec.fields if field.kind in {"text", "directory"}})
@@ -433,6 +444,8 @@ def workflow_scope(workflow, selected_path):
                     symbols[node["target"]] = ValueType("unknown")
             elif kind in {"dependency_values", "collect", "channel_samples", "power_samples"}:
                 symbols[node.get("target", "value")] = ValueType("list")
+            elif kind == "power_sample" and node.get("totals_target"):
+                symbols[node["totals_target"]] = ValueType("list")
             elif kind == "append" and node.get("target") in symbols:
                 symbols[node["target"]] = ValueType("list", False)
         return symbols
@@ -821,7 +834,9 @@ class _WorkflowRunner:
         point = node["point"].strip()
         samples = self.power_point_samples.setdefault(point, [])
         errors = {}
-        invalid = 0
+        target = node.get("totals_target")
+        valid_totals = []
+        valid = 0
         for index in range(int(count)):
             if index:
                 self.context.sleep(min(interval, max(0., self.deadline - time.monotonic())))
@@ -829,10 +844,15 @@ class _WorkflowRunner:
                                        skip_disabled=skip_disabled)
             samples.append({**sample, "point": point, "step": path,
                             "loops": deepcopy(self.loop_frames), "sample_index": index + 1})
-            invalid += bool(sample["errors"])
+            if not sample["errors"]:
+                valid += 1
+                if target:
+                    valid_totals.append(sum(sample["channels"].values()))
             errors.update(sample["errors"])
             self.check()
-        record["detail"] = f"{point}：{int(count) - invalid} 轮有效，{invalid} 轮无效"
+        if target:
+            self.variables[target] = valid_totals
+        record["detail"] = f"{point}：{valid} 轮有效，{int(count) - valid} 轮无效"
         if errors:
             record["status"] = "warning"
             record["detail"] += "；" + "；".join(f"CH{channel}: {error}" for channel, error in errors.items())

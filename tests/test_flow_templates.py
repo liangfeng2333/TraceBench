@@ -6,13 +6,17 @@ from unittest.mock import patch
 
 import yaml
 
+from autotesting.application.instrument_state import InstrumentStateManager
 from autotesting.application.method_templates import builtin_methods, module_template
 from autotesting.application.workflow_modules import MODULES, module_step, walk_nodes, workflow_columns
 from autotesting.application.workflow_schema import new_action
 from autotesting.application.workflow_test_step import WorkflowTestStep, validate_workflow
 from autotesting.application.rf_test_steps import GainTestStep, TestExecutionContext, TestExecutionError
 from autotesting.domain.models import ConfigurationError, TestItem
+from drivers.keysight_n9020a import KeysightN9020A
+from drivers.rohde_schwarz_fsv3030 import RohdeSchwarzFSV3030
 from drivers.scpi_instrument import InstrumentDriverError, SpectrumMarker
+from tests.test_instrument_drivers import FakeVisaResource
 from tests.test_workflow_methods import provider, previous_results
 from tests.test_workflow_test_step import item
 
@@ -46,6 +50,56 @@ class FlowTemplateTest(unittest.TestCase):
         return WorkflowTestStep().execute(item(workflow, WorkflowInputs=values or {}), TestExecutionContext(
             instruments or provider(), results_by_id=previous_results(), sleep=lambda _: None))
 
+    def test_power_scan_retries_invalid_peak_at_same_drive_without_reset(self):
+        for driver in (KeysightN9020A, RohdeSchwarzFSV3030):
+            with self.subTest(driver=driver.__name__):
+                instruments = provider()
+                source = instruments.signal_source.return_value
+                resource = FakeVisaResource({'CALC:MARK1:X?': '1.375E10'})
+                responses = iter(['9.91E+37', '-32.5', '-25'])
+                query = resource.query
+                drive_calls = []
+
+                def read(command):
+                    if command == 'CALC:MARK1:Y?':
+                        power_call = source.set_power_dbm.call_args
+                        drive_calls.append(power_call.args[0] if power_call else source.configure_cw.call_args.args[1])
+                        return next(responses)
+                    return query(command)
+
+                resource.query = read
+                instruments.spectrum_analyzer.return_value = driver(resource)
+                result = self.execute(module_template('testPowerSteps'), {
+                    'SSStopPow': -39, 'SSPowStep': 1, 'SAMidFreq': 13750,
+                }, InstrumentStateManager(instruments))
+
+                self.assertEqual([-40, -40, -39], drive_calls)
+                self.assertEqual([-32.5, -25], [point.value for point in result.measurements])
+                self.assertEqual([13.75e9, 13.75e9],
+                                 [point.metadata['marker_frequency_hz'] for point in result.measurements])
+                self.assertEqual(1, resource.writes.count('SYST:PRES'))
+                trace = next(row for row in result.metadata['workflow_trace'] if row['action'] == 'analyzer_peak')
+                self.assertIn('等待读数', trace['detail'])
+
+    def test_power_scan_reports_persistent_invalid_peak_and_closes_rf(self):
+        instruments = provider()
+        resource = FakeVisaResource({'CALC:MARK1:X?': '1.375E10', 'CALC:MARK1:Y?': '9.91E+37'})
+        instruments.spectrum_analyzer.return_value = KeysightN9020A(resource)
+        clock = [0.0]
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        with patch('autotesting.application.workflow_test_step.time.monotonic', side_effect=lambda: clock[0]):
+            with self.assertRaisesRegex(TestExecutionError, r'等待读数超时.*CALC:MARK1:Y\?.*9\.91E\+37') as caught:
+                WorkflowTestStep().execute(item(module_template('testPowerSteps')), TestExecutionContext(
+                    InstrumentStateManager(instruments), sleep=sleep))
+
+        self.assertEqual((), caught.exception.workflow_measurements)
+        self.assertGreater(resource.queries.count('CALC:MARK1:Y?'), 1)
+        self.assertEqual(1, resource.writes.count('SYST:PRES'))
+        instruments.signal_source.return_value.set_output.assert_called_with(False)
+
     def test_phase_noise_uses_configured_search_timeout_without_fixed_sleep(self):
         instruments = provider()
         waits = []
@@ -53,6 +107,7 @@ class FlowTemplateTest(unittest.TestCase):
             WorkflowInputs={'CarrierSearchTime': 2.5}),
             TestExecutionContext(instruments, sleep=waits.append))
         call = instruments.spectrum_analyzer.return_value.search_phase_noise_carrier.call_args
+        instruments.spectrum_analyzer.return_value.set_phase_noise_carrier_frequency_hz.assert_called_once_with(1.4e9)
         self.assertEqual(2.5, call.kwargs['timeout_seconds'])
         self.assertTrue(callable(call.kwargs['check_cancelled']))
         self.assertNotIn(2.5, waits)
@@ -71,6 +126,43 @@ class FlowTemplateTest(unittest.TestCase):
         analyzer.select_spectrum_analyzer.assert_called_once()
         instruments.signal_source.return_value.set_output.assert_called_with(False)
         self.assertEqual((), caught.exception.workflow_measurements)
+
+    def test_phase_noise_retries_instrument_sentinels_before_recording_points(self):
+        instruments = provider()
+        resource = FakeVisaResource({'*ESR?': '1'})
+        responses = iter(['9.91E+37', '-1.797693135E+308', '-62', '-75', '-84', '-94'])
+        query = resource.query
+        resource.query = lambda command: next(responses) if command == 'CALC:LPL:MARK1:Y?' else query(command)
+        instruments.spectrum_analyzer.return_value = KeysightN9020A(resource)
+        tracked = InstrumentStateManager(instruments)
+
+        result = self.execute(module_template('testPNSteps'), instruments=tracked)
+
+        self.assertEqual([-62, -75, -84, -94], [point.value for point in result.measurements])
+        self.assertEqual(1, resource.writes.count('SYST:PRES'))
+        self.assertEqual(4, sum(command.startswith('CALC:LPL:MARK1:X ') for command in resource.writes))
+        first_read = next(r for r in result.metadata['workflow_trace'] if r['action'] == 'analyzer_marker_read')
+        self.assertIn('等待读数', first_read['detail'])
+
+    def test_phase_noise_reports_persistent_sentinel_and_cleans_up(self):
+        instruments = provider()
+        analyzer = instruments.spectrum_analyzer.return_value
+        resource = FakeVisaResource({'CALC:LPL:MARK1:Y?': '9.91E+37'})
+        analyzer.read_phase_noise_marker.side_effect = KeysightN9020A(resource).read_phase_noise_marker
+        clock = [0.0]
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        with patch('autotesting.application.workflow_test_step.time.monotonic', side_effect=lambda: clock[0]):
+            with self.assertRaisesRegex(TestExecutionError, r'相噪数据未就绪.*9\.91e\+37') as caught:
+                WorkflowTestStep().execute(item(module_template('testPNSteps')), TestExecutionContext(
+                    instruments, sleep=sleep))
+
+        self.assertEqual((), caught.exception.workflow_measurements)
+        analyzer.position_phase_noise_marker.assert_called_once()
+        analyzer.select_spectrum_analyzer.assert_called_once()
+        instruments.signal_source.return_value.set_output.assert_called_with(False)
 
     def test_phase_noise_search_timeout_is_limited_by_workflow_deadline(self):
         workflow = module_template('testPNSteps')

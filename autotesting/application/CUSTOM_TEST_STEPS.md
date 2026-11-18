@@ -330,7 +330,7 @@ return TestResult(
 | 函数/属性 | 用途 |
 |---|---|
 | `require_signal_source()` | 获取 E8251A 兼容信号源驱动；未连接时抛出明确错误 |
-| `require_spectrum_analyzer()` | 获取 N9020A 兼容频谱仪驱动 |
+| `require_spectrum_analyzer()` | 获取当前连接的频谱仪驱动 |
 | `require_power_supply()` | 获取 UDP3305S-E 或 DP832 兼容电源驱动 |
 | `find_result(reference)` | 按测试项 ID 或唯一显示名称读取之前的测试结果 |
 | `results_by_id` | 当前测试轮已经完成的全部结果映射 |

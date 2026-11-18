@@ -1284,8 +1284,14 @@ class MainWindow(QMainWindow):
         if item.step == "testWorkflowSteps":
             columns = workflow_columns(item)
             if columns:
-                return [_ProjectTableColumn(item.item_id, name, measurement_key=key, match_field=field, match_value=value)
-                        for key, name, field, value in columns]
+                show_primary = item.parameters["Workflow"]["steps"][-1].get("show_primary", False)
+                label = self.selection_service.display_label(item)
+                results = [_ProjectTableColumn(item.item_id, label)] if show_primary else []
+                results.extend(
+                    _ProjectTableColumn(item.item_id, name, measurement_key=key, match_field=field, match_value=value)
+                    for key, name, field, value in columns
+                )
+                return results
         if item.step != "testPNSteps":
             return [_ProjectTableColumn(item.item_id, self.selection_service.display_label(item))]
 
@@ -1764,6 +1770,9 @@ class MainWindow(QMainWindow):
             self._persist_cells(stored_cells, item, result)
             return
         if item.step == "testPNSteps" or any(self._table_columns[column].measurement_key is not None for column in columns):
+            missing_columns = result.metadata.get("missing_result_columns")
+            if not isinstance(missing_columns, dict) or result.status is TestStatus.ERROR:
+                missing_columns = {}
             points_by_offset = {
                 float(point.metadata["offset_hz"]): point
                 for point in result.measurements
@@ -1771,9 +1780,29 @@ class MainWindow(QMainWindow):
             }
             for column in columns:
                 descriptor = self._table_columns[column]
+                if descriptor.measurement_key is None and descriptor.measurement_offset_hz is None:
+                    stored_cells.append(self._write_primary_result_cell(row, column, item, result))
+                    continue
                 point = (next((point for point in result.measurements if point.metadata.get(descriptor.match_field) == descriptor.match_value), None)
                          if descriptor.measurement_key is not None else points_by_offset.get(float(descriptor.measurement_offset_hz or 0)))
                 if point is None:
+                    options = missing_columns.get(descriptor.measurement_key, [])
+                    if not isinstance(options, list):
+                        options = []
+                    reason = next((entry for entry in options if isinstance(entry, dict) and entry.get("when")), None)
+                    if reason is not None:
+                        text = str(reason.get("display", "待更新"))
+                        message = str(reason.get("message", text))
+                        unit = str(reason.get("unit", ""))
+                        cell = QTableWidgetItem(text)
+                        cell.setData(RESULT_STATUS_ROLE, TestStatus.PENDING.value)
+                        cell.setData(RESULT_UNIT_ROLE, unit)
+                        cell.setToolTip(message)
+                        cell.setForeground(QColor("#806000"))
+                        self.ui.tableWidget.setItem(row, column, cell)
+                        stored_cells.append(self._make_stored_cell(
+                            column, item.item_id, text, None, unit, TestStatus.PENDING, message))
+                        continue
                     self._set_error_cell(row, column, result.message or "测量点缺失")
                     stored_cells.append(
                         self._make_stored_cell(
@@ -1783,7 +1812,7 @@ class MainWindow(QMainWindow):
                             None,
                             "",
                             TestStatus.ERROR,
-                            result.message or "相噪测量点缺失",
+                            result.message or "测量点缺失",
                         )
                     )
                 else:
@@ -1811,43 +1840,19 @@ class MainWindow(QMainWindow):
 
         if not columns:
             return
+        cell = self._write_primary_result_cell(row, columns[0], item, result)
+        self._persist_cells([cell], item, result)
+
+    def _write_primary_result_cell(self, row, column, item, result):
         if result.value is None:
-            self._set_error_cell(row, columns[0], result.message or "测试没有返回数值")
-            self._persist_cells(
-                [
-                    self._make_stored_cell(
-                        columns[0],
-                        item.item_id,
-                        "错误",
-                        None,
-                        result.unit,
-                        TestStatus.ERROR,
-                        result.message or "测试没有返回数值",
-                    )
-                ], item, result
-            )
-            return
-        self._set_result_cell(
-            row,
-            columns[0],
-            result.value,
-            result.unit,
-            result.passed,
-            result.message,
-        )
-        self._persist_cells(
-            [
-                self._make_stored_cell(
-                    columns[0],
-                    item.item_id,
-                    format(float(result.value), ".6g"),
-                    result.value,
-                    result.unit,
-                    result.status,
-                    result.message,
-                )
-            ], item, result
-        )
+            message = result.message or "测试没有返回数值"
+            self._set_error_cell(row, column, message)
+            return self._make_stored_cell(column, item.item_id, "错误", None, result.unit, TestStatus.ERROR, message)
+        passed = result.metadata.get("primary_result_passed", result.passed)
+        status = self._status_from_passed(passed) if "primary_result_passed" in result.metadata else result.status
+        self._set_result_cell(row, column, result.value, result.unit, passed, result.message)
+        return self._make_stored_cell(column, item.item_id, format(float(result.value), ".6g"),
+                                      result.value, result.unit, status, result.message)
 
     def _set_result_cell(
         self,

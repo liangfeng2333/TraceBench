@@ -16,6 +16,8 @@ INSTRUMENT_STEPS = {
     "analyzer_spectrum": ("切换到频谱模式", "spectrum_analyzer", "select_spectrum_analyzer", []),
     "analyzer_phase_noise": ("切换到相噪模式", "spectrum_analyzer", "select_phase_noise", []),
     "analyzer_log_plot": ("配置相噪 Log Plot", "spectrum_analyzer", "configure_phase_noise_log_plot", []),
+    "analyzer_carrier_frequency": ("设置相噪载波频率", "spectrum_analyzer", "set_phase_noise_carrier_frequency_hz", [
+        ("frequency", "载波频率", "expression", "1400", "MHz", 1e6)]),
     "analyzer_decades": ("相噪频偏表开关", "spectrum_analyzer", "set_phase_noise_decade_table", [("enabled", "频偏表", "bool", True, "", 1)]),
     "analyzer_averaging": ("相噪平均开关", "spectrum_analyzer", "set_phase_noise_averaging", [("enabled", "平均", "bool", False, "", 1)]),
     "analyzer_carrier": ("搜索相噪载波", "spectrum_analyzer", "search_phase_noise_carrier", []),
@@ -38,11 +40,39 @@ INSTRUMENT_STEPS = {
 }
 READINGS = {"analyzer_peak", "analyzer_delta", "analyzer_marker_read"}
 WAITING = {"source_preset", "analyzer_preset", "source_multitone", "analyzer_phase_noise", "analyzer_log_plot"}
+PHASE_NOISE_READY_TIMEOUT = 5.0
+SPECTRUM_PEAK_READY_TIMEOUT = 2.0
+
+
+def _read_when_ready(runner, read, not_ready, timeout, hint):
+    from drivers.scpi_instrument import InstrumentDriverError
+
+    started = runner.now()
+    deadline = min(started + timeout, runner.deadline)
+    runner.check()
+    waited = False
+    while True:
+        try:
+            value = read()
+        except not_ready as exc:
+            remaining = deadline - runner.now()
+            if remaining > 0:
+                runner.context.sleep(min(0.2, remaining))
+                runner.check()
+                if runner.now() < deadline:
+                    waited = True
+                    continue
+            raise InstrumentDriverError(
+                f"等待读数超时（{deadline - started:g} s）：{exc}；{hint}"
+            ) from exc
+        runner.check()
+        return value, runner.now() - started if waited else None
 
 
 def execute_instrument(runner, node, record):
     from autotesting.application.workflow_expressions import numeric
     from autotesting.domain.models import ConfigurationError
+    from drivers.scpi_instrument import PhaseNoiseDataNotReady, SpectrumMarkerDataNotReady
     label, device_id, method, fields = INSTRUMENT_STEPS[node["action"]]
     arguments = []
     for key, _label, kind, _default, _unit, scale in fields:
@@ -92,18 +122,33 @@ def execute_instrument(runner, node, record):
         device.configure_cw(arguments[0],arguments[1])
         arguments=arguments[2:]
         arguments.append(2)
+    readiness_wait = None
     if node["action"] in {"analyzer_rbw", "analyzer_vbw"}:
         result = getattr(device, method)(arguments[0], auto=True) if arguments[1] else getattr(device, method)(arguments[0])
+    elif node["action"] == "analyzer_marker_read":
+        result, readiness_wait = _read_when_ready(
+            runner, device.read_phase_noise_marker, PhaseNoiseDataNotReady, PHASE_NOISE_READY_TIMEOUT,
+            "请检查 RF 输入和载波")
+    elif node["action"] == "analyzer_peak":
+        result, readiness_wait = _read_when_ready(
+            runner, device.peak_marker, SpectrumMarkerDataNotReady, SPECTRUM_PEAK_READY_TIMEOUT,
+            "请检查频谱仪扫频和迹线是否更新，以及待测件 RF 输出是否位于当前频宽内")
     else:
         result = getattr(device, method)(*arguments)
     if node["action"] == "source_output":
         runner.source_enabled = arguments[0]
     if node["action"] in READINGS:
         if node["action"] == "analyzer_peak":
-            runner.variables[node["frequency_target"]] = numeric(result.frequency_hz)
+            frequency = numeric(result.frequency_hz)
             result = result.amplitude_dbm
-        runner.variables[node["target"]] = numeric(result)
+            power = numeric(result)
+            runner.variables[node["frequency_target"]] = frequency
+            runner.variables[node["target"]] = power
+        else:
+            runner.variables[node["target"]] = numeric(result)
         record["detail"] = f"{label}: {result}"
+        if readiness_wait is not None:
+            record["detail"] += f"（等待读数 {readiness_wait:.3f} s）"
     else:
         record["detail"] = label
     if method == "preset":

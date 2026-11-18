@@ -1,0 +1,580 @@
+name: 饱和功率与功耗
+variables:
+  previousOutput: 0
+  saturated: false
+  increment: 0
+  sourcePower: 0
+  markerFrequency: 0
+  maximumOutput: 0
+  maximumDrive: 0
+  previousDrive: 0
+  ratedDrive: 0
+  bracketFound: false
+  lowerDrive: 0
+  upperDrive: 0
+  ratedOutput: 0
+  ratedMarkerFrequency: 0
+  scanPowerValid: false
+  scanPowerComplete: true
+  scanMaxPower: 0
+  scanMaxDrive: 0
+  scanMaxRfOutput: 0
+  ratedReached: false
+  ratedPowerValid: false
+  ratedPower: 0
+  previousRawOutput: 0
+  scanPointPower: 0
+  scanPointValid: false
+steps:
+- action: group
+  label: 仪器准备
+  body:
+  - action: source_preset
+    seconds: '0'
+  - action: analyzer_preset
+    seconds: PresetTime
+  - action: source_cw
+    frequency: SSFreq
+    power: SSStartPow
+  - action: source_modulation
+    enabled: false
+  - action: analyzer_spectrum
+  - action: analyzer_offset
+    value: analyzerOffset
+  - action: analyzer_frequency
+    value: SAMidFreq
+  - action: analyzer_span
+    value: SASpan
+  - action: analyzer_reference
+    value: SARLEV
+  - action: analyzer_continuous
+    enabled: true
+  - action: if
+    condition: SARBWAuto
+    then:
+    - action: analyzer_rbw
+      value: '1'
+      auto: true
+    else:
+    - action: analyzer_rbw
+      value: SARBWHz
+      auto: false
+  - action: if
+    condition: SAVBWAuto
+    then:
+    - action: analyzer_vbw
+      value: '1'
+      auto: true
+    else:
+    - action: analyzer_vbw
+      value: SAVBWHz
+      auto: false
+  - action: source_output
+    enabled: true
+- action: group
+  label: 循环测量
+  body:
+  - action: for_range
+    variable: scanIndex
+    start: '0'
+    stop: floor((SSStopPow - SSStartPow) / SSPowStep + 0.000000001)
+    step: '1'
+    include_stop: false
+    body:
+    - action: set
+      target: sourcePower
+      expression: min(SSStartPow + scanIndex * SSPowStep, SSStopPow)
+    - action: source_power
+      value: sourcePower
+    - action: set
+      target: inputPower
+      expression: sourcePower - SSPathLoss
+    - action: wait
+      seconds: SettlingTime + measurementDelay
+    - action: analyzer_peak
+      target: rawOutput
+      frequency_target: markerFrequency
+    - action: set
+      target: outputPower
+      expression: round(rawOutput, 3)
+    - action: if
+      condition: scanIndex == 0 or outputPower > maximumOutput
+      then:
+      - action: set
+        target: maximumOutput
+        expression: outputPower
+      - action: set
+        target: maximumDrive
+        expression: sourcePower
+      else: []
+    - action: if
+      condition: scanIndex > 0 and not bracketFound and previousRawOutput < idealValue and rawOutput >= idealValue
+      then:
+      - action: set
+        target: bracketFound
+        expression: 'True'
+      - action: set
+        target: lowerDrive
+        expression: previousDrive
+      - action: set
+        target: upperDrive
+        expression: sourcePower
+      else: []
+    - action: if
+      condition: scanIndex > 0
+      then:
+      - action: set
+        target: increment
+        expression: round(outputPower - previousOutput, 3)
+      else: []
+    - action: power_sample
+      point: 扫描点功耗
+      channels: ${PowerChannels}
+      count: '1'
+      interval: '0.1'
+      skip_disabled: true
+      totals_target: scanTotals
+    - action: set
+      target: scanPointValid
+      expression: len(scanTotals) > 0
+    - action: if
+      condition: scanPointValid
+      then:
+      - action: set
+        target: scanPointPower
+        expression: last(scanTotals)
+      - action: if
+        condition: not scanPowerValid or scanPointPower > scanMaxPower
+        then:
+        - action: set
+          target: scanMaxPower
+          expression: scanPointPower
+        - action: set
+          target: scanMaxDrive
+          expression: sourcePower
+        - action: set
+          target: scanMaxRfOutput
+          expression: rawOutput
+        - action: set
+          target: scanPowerValid
+          expression: 'True'
+        else: []
+      else:
+      - action: set
+        target: scanPowerComplete
+        expression: 'False'
+    - action: if
+      condition: abs(rawOutput - idealValue) <= RatedOutputTolerance + 0.000000001
+      then:
+      - action: set
+        target: ratedReached
+        expression: 'True'
+      - action: set
+        target: ratedCandidate
+        expression: not ratedPowerValid or scanPointValid and abs(rawOutput - idealValue) < abs(ratedOutput - idealValue)
+      - action: if
+        condition: ratedCandidate
+        then:
+        - action: set
+          target: ratedDrive
+          expression: sourcePower
+        - action: set
+          target: ratedOutput
+          expression: rawOutput
+        - action: set
+          target: ratedMarkerFrequency
+          expression: markerFrequency
+        else: []
+      - action: if
+        condition: ratedCandidate and scanPointValid
+        then:
+        - action: set
+          target: ratedPower
+          expression: scanPointPower
+        - action: set
+          target: ratedPowerValid
+          expression: 'True'
+        else: []
+      else: []
+    - action: sample
+      expression: outputPower
+      unit: dBm
+      label: Pin {inputPower:.3f} dBm
+      metadata:
+        source_power_dbm: ${sourcePower}
+        input_power_dbm: ${sourcePower - SSPathLoss}
+        output_increment_db:
+          value: ${increment}
+          valid: ${scanIndex > 0}
+        marker_frequency_hz: ${markerFrequency}
+        dc_power_w:
+          value: ${scanPointPower}
+          valid: ${scanPointValid}
+      judge: false
+      parameters: {}
+      index: '-1'
+      labels: ''
+      target: margin
+      display: detail
+      column: ''
+      column_key: measurement
+    - action: if
+      condition: scanIndex > 0 and increment <= SaturationDeltaDb
+      then:
+      - action: set
+        target: saturated
+        expression: 'True'
+      - action: break
+      else: []
+    - action: set
+      target: previousOutput
+      expression: outputPower
+    - action: set
+      target: previousRawOutput
+      expression: rawOutput
+    - action: set
+      target: previousDrive
+      expression: sourcePower
+- title: 确认额定输出并采样
+  action: if
+  condition: not ratedPowerValid and (ratedReached or bracketFound)
+  then:
+  - action: set
+    target: trialDrive
+    expression: ratedDrive
+  - action: if
+    condition: not ratedReached
+    then:
+    - action: set
+      target: trialDrive
+      expression: (lowerDrive + upperDrive) / 2
+    else: []
+  - action: repeat
+    count: '10'
+    variable: ratedSearchIndex
+    body:
+    - action: source_power
+      value: trialDrive
+    - action: wait
+      seconds: SettlingTime + measurementDelay
+    - action: analyzer_peak
+      target: trialOutput
+      frequency_target: trialMarkerFrequency
+    - action: if
+      condition: abs(trialOutput - idealValue) <= RatedOutputTolerance + 0.000000001
+      then:
+      - action: set
+        target: ratedReached
+        expression: 'True'
+      - action: set
+        target: ratedDrive
+        expression: trialDrive
+      - action: set
+        target: ratedOutput
+        expression: trialOutput
+      - action: set
+        target: ratedMarkerFrequency
+        expression: trialMarkerFrequency
+      - action: power_sample
+        point: 额定功耗
+        channels: ${PowerChannels}
+        count: '1'
+        interval: '0.1'
+        skip_disabled: true
+        totals_target: ratedTotals
+      - action: if
+        condition: len(ratedTotals) > 0
+        then:
+        - action: set
+          target: ratedPower
+          expression: last(ratedTotals)
+        - action: set
+          target: ratedPowerValid
+          expression: 'True'
+        - action: break
+        else: []
+      else:
+      - action: if
+        condition: bracketFound and lowerDrive <= trialDrive and trialDrive <= upperDrive and trialOutput < idealValue
+        then:
+        - action: set
+          target: lowerDrive
+          expression: trialDrive
+        else: []
+      - action: if
+        condition: bracketFound and lowerDrive <= trialDrive and trialDrive <= upperDrive and trialOutput >= idealValue
+        then:
+        - action: set
+          target: upperDrive
+          expression: trialDrive
+        else: []
+      - action: if
+        condition: bracketFound
+        then:
+        - action: set
+          target: trialDrive
+          expression: (lowerDrive + upperDrive) / 2
+        else: []
+  else: []
+- action: if
+  condition: ratedPowerValid
+  then:
+  - action: sample
+    expression: ratedPower
+    unit: W
+    label: '{item_name} · 额定功耗'
+    metadata:
+      source_power_dbm: ${ratedDrive}
+      input_power_dbm: ${ratedDrive - SSPathLoss}
+      output_power_dbm: ${ratedOutput}
+      marker_frequency_hz: ${ratedMarkerFrequency}
+    judge: false
+    parameters: {}
+    index: '-1'
+    labels: ''
+    target: margin
+    display: column
+    column: ''
+    column_key: rated_power
+  - action: if
+    condition: ratedPower > scanMaxPower
+    then:
+    - action: set
+      target: scanMaxPower
+      expression: ratedPower
+    - action: set
+      target: scanMaxDrive
+      expression: ratedDrive
+    - action: set
+      target: scanMaxRfOutput
+      expression: ratedOutput
+    else: []
+  else: []
+- action: if
+  condition: scanPowerValid and scanPowerComplete
+  then:
+  - action: sample
+    expression: scanMaxPower
+    unit: W
+    label: '{item_name} · 最大功耗'
+    metadata:
+      source_power_dbm: ${scanMaxDrive}
+      input_power_dbm: ${scanMaxDrive - SSPathLoss}
+      output_power_dbm: ${scanMaxRfOutput}
+    judge: true
+    parameters:
+      mode: ${MaxPowerLimitMode}
+      minimum: ${MaxPowerLowerW}
+      maximum: ${MaxPowerUpperW}
+    index: '-1'
+    labels: ''
+    target: margin
+    display: column
+    column: ''
+    column_key: scan_max_power
+  else: []
+- action: result
+  expression: maximumOutput
+  unit: dBm
+  judgment: numeric_and_columns
+  parameters:
+    idealValue: ${idealValue}
+    LimitMode: ${LimitMode}
+  metadata:
+    saturation_detected: ${saturated}
+    saturation_delta_db:
+      value: ${increment}
+      valid: ${saturated}
+    saturation_threshold_db: ${SaturationDeltaDb}
+    maximum_drive_dbm: ${maximumDrive}
+    rated_output_dbm:
+      value: ${ratedOutput}
+      valid: ${ratedReached}
+    rated_target_dbm: ${idealValue}
+    power_channels: ${PowerChannels}
+    rated_target_reached: ${ratedReached}
+    scan_power_complete: ${scanPowerComplete}
+    missing_result_columns:
+      rated_power:
+      - when: ${not ratedReached and maximumOutput < idealValue}
+        display: 未达目标
+        unit: W
+        message: 实测 RF 输出未达到额定目标。
+      - when: ${not ratedReached and maximumOutput >= idealValue}
+        display: 额定点未确认
+        unit: W
+        message: 实测 RF 输出已达到或越过目标，但未在额定容差内取得采样点。
+      - when: ${ratedReached}
+        display: 采样失败
+        unit: W
+        message: 已达到额定目标，但未取得所选通道的完整功耗读数。
+      scan_max_power:
+      - when: ${not scanPowerComplete}
+        display: 采样不完整
+        unit: W
+        message: 有扫描点未取得完整的通道功耗读数，无法确认扫描最大功耗。
+  columns: {}
+  show_primary: true
+max_steps: 100000
+timeout_seconds: 600
+initialization: auto
+inputs:
+- name: SSFreq
+  label: 信号源频率
+  type: number
+  default: 1400
+  unit: MHz
+  minimum: 1.0e-12
+- name: SAMidFreq
+  label: 频谱仪中心频率
+  type: number
+  default: 29000
+  unit: MHz
+  minimum: 1.0e-12
+- name: SASpan
+  label: 频宽
+  type: number
+  default: 5
+  unit: MHz
+  minimum: 1.0e-12
+- name: SARLEV
+  label: 参考电平
+  type: number
+  default: 20
+  unit: dBm
+- name: SARBWHz
+  label: 分辨率带宽
+  type: number
+  default: 1
+  unit: Hz
+  advanced: true
+  minimum: 1.0e-12
+- name: SARBWAuto
+  label: 自动分辨率带宽
+  type: boolean
+  default: true
+  unit: ''
+  advanced: true
+- name: SAVBWHz
+  label: 视频带宽
+  type: number
+  default: 1
+  unit: Hz
+  advanced: true
+  minimum: 1.0e-12
+- name: SAVBWAuto
+  label: 自动视频带宽
+  type: boolean
+  default: true
+  unit: ''
+  advanced: true
+- name: SSStartPow
+  label: 扫描起始功率
+  type: number
+  default: -40
+  unit: dBm
+- name: SSStopPow
+  label: 扫描终止功率
+  type: number
+  default: -10
+  unit: dBm
+- name: SSPowStep
+  label: 功率步进
+  type: number
+  default: 0.5
+  unit: dB
+  minimum: 1.0e-12
+- name: SSPathLoss
+  label: 输入路径损耗
+  type: number
+  default: 0
+  unit: dB
+  advanced: true
+  minimum: 0
+- name: SaturationDeltaDb
+  label: 饱和增量阈值
+  type: number
+  default: 0.25
+  unit: dB
+  minimum: 1.0e-12
+- name: PresetTime
+  label: 复位等待
+  type: number
+  default: 0.8
+  unit: s
+  advanced: true
+  minimum: 0
+- name: SettlingTime
+  label: 稳定等待
+  type: number
+  default: 0.1
+  unit: s
+  advanced: true
+  minimum: 0
+- name: idealValue
+  label: 合格目标
+  type: number
+  default: 25
+  unit: dBm
+- name: LimitMode
+  label: 判定方向
+  type: text
+  default: minimum
+  unit: ''
+  choices:
+  - label: 至少达到（含边界）
+    value: minimum
+  - label: 不超过（含边界）
+    value: maximum
+- name: PowerChannels
+  label: 额定与最大功耗采样通道
+  type: list
+  default:
+  - 1
+  unit: ''
+  control: channels
+- name: RatedOutputTolerance
+  label: 额定输出允许偏差
+  type: number
+  default: 0.1
+  unit: dB
+  minimum: 0
+- name: MaxPowerLimitMode
+  label: 最大功耗判定方向
+  type: text
+  default: none
+  unit: ''
+  choices:
+  - label: 仅记录
+    value: none
+  - label: 至少达到（含边界）
+    value: minimum
+  - label: 不超过（含边界）
+    value: maximum
+  - label: 位于区间（含边界）
+    value: inside
+  - label: 区间之外（不含边界）
+    value: outside
+- name: MaxPowerLowerW
+  label: 最大功耗下限
+  type: number
+  default: 0
+  unit: W
+  minimum: 0
+- name: MaxPowerUpperW
+  label: 最大功耗上限
+  type: number
+  default: 10
+  unit: W
+  minimum: 0
+cleanup:
+- action: source_modulation
+  enabled: false
+- action: source_output
+  enabled: false
+checks:
+- condition: SSStopPow >= SSStartPow
+  message: 终止功率不能小于起始功率
+- condition: floor((SSStopPow - SSStartPow) / SSPowStep + 0.000000001) + 1 <= 1001
+  message: 扫描点数不能超过 1001
+schema_version: 3

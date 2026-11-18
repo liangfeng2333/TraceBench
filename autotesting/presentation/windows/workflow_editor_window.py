@@ -373,6 +373,7 @@ class WorkflowEditorDialog(QDialog):
             title = self._title_edit.text().strip()
             if title:
                 self._selected_node["title"] = title
+        fields = {field.key: field for field in ACTIONS[self._selected_node["action"]].fields}
         for key, widget in self._fields.items():
             if isinstance(widget, (ValueEditor, MappingEditor, RuleEditor, DependencyEditor, SerialFrameEditor)):
                 value = widget.value()
@@ -386,13 +387,15 @@ class WorkflowEditorDialog(QDialog):
                 value = widget.currentData()
             elif isinstance(widget, QPlainTextEdit):
                 value = widget.toPlainText()
-                if ACTIONS[self._selected_node["action"]].fields and next((field.kind for field in ACTIONS[self._selected_node["action"]].fields if field.key == key), None) == "mapping":
+                if fields[key].kind == "mapping":
                     try:
                         value = yaml.safe_load(value)
                     except yaml.YAMLError:
                         pass
             else:
                 value = widget.text().strip()
+            if fields[key].optional and key not in self._selected_node and value == fields[key].default:
+                continue
             self._selected_node[key] = value
         if self._selected_node["action"] == "sample" and "parameters" in self._fields:
             self._selected_node["judge"] = bool(self._selected_node["parameters"])

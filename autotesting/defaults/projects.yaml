@@ -322,7 +322,7 @@ testProgress:
       id: builtin.testPNSteps
       name: 相位噪声
       version: 3
-      sha256: c2f2c58bb1037a7d54b0e7fea60715c9d56e9b5962b23061b4416e0310cba241
+      sha256: a99fccba7bec8dde8f8213cf876e03865e7108353b0bfbbd5db54bad6efc0710
     Workflow:
       name: 相位噪声
       variables:
@@ -349,6 +349,8 @@ testProgress:
           seconds: PhaseNoiseApplicationTime
         - action: analyzer_log_plot
           seconds: PhaseNoiseConfigTime
+        - action: analyzer_carrier_frequency
+          frequency: SSFreq
         - action: analyzer_decades
           enabled: true
         - action: analyzer_averaging

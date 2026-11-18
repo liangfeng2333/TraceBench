@@ -155,7 +155,7 @@ class KeysightN9020ATest(unittest.TestCase):
     def test_carrier_search_clears_stale_completion_and_waits_for_current_search(self):
         resource = FakeVisaResource()
         resource.query = Mock(side_effect=["1", "0", "+1"])
-        with patch("drivers.keysight_n9020a.time.sleep") as sleep:
+        with patch("drivers.scpi_instrument.time.sleep") as sleep:
             KeysightN9020A(resource).search_phase_noise_carrier(timeout_seconds=0.5)
         self.assertEqual(["FREQ:CARR:SEAR;*OPC"], resource.writes)
         self.assertEqual(3, resource.query.call_count)
@@ -163,13 +163,34 @@ class KeysightN9020ATest(unittest.TestCase):
         sleep.assert_called_once()
         self.assertEqual(3000, resource.timeout)
 
+    def test_carrier_search_rejects_new_missing_carrier_event_even_with_opc(self):
+        identity = InstrumentIdentity.parse("Agilent Technologies,N9010A,EXA1,A.17.05")
+        for events, fails in ((("16", "0"), False), (("0", "16"), True)):
+            with self.subTest(events=events):
+                resource = FakeVisaResource()
+                resource.query = Mock(side_effect=[events[0], "0", "1", events[1], "9.51E+08"])
+                driver = KeysightN9020A(resource, identity)
+                if fails:
+                    with self.assertRaisesRegex(InstrumentDriverError, "载波缺失或不正确"):
+                        driver.search_phase_noise_carrier()
+                else:
+                    driver.search_phase_noise_carrier()
+                self.assertEqual(3000, resource.timeout)
+
+    def test_exa_rejects_ambiguous_10_mhz_auto_search_result_without_an_event(self):
+        resource = FakeVisaResource()
+        resource.query = Mock(side_effect=["0", "0", "1", "0", "1.0000001E+07"])
+        identity = InstrumentIdentity.parse("Agilent Technologies,N9010A,EXA1,A.17.05")
+        with self.assertRaisesRegex(InstrumentDriverError, "10 MHz.*无法确认相噪载波"):
+            KeysightN9020A(resource, identity).search_phase_noise_carrier()
+
     def test_carrier_search_times_out_and_restores_visa_timeout(self):
         resource = FakeVisaResource({"*ESR?": "0"})
         clock = [0.0]
         def advance(seconds):
             clock[0] += seconds
-        with patch("drivers.keysight_n9020a.time.monotonic", side_effect=lambda: clock[0]), \
-                patch("drivers.keysight_n9020a.time.sleep", side_effect=advance):
+        with patch("drivers.scpi_instrument.time.monotonic", side_effect=lambda: clock[0]), \
+                patch("drivers.scpi_instrument.time.sleep", side_effect=advance):
             with self.assertRaisesRegex(InstrumentDriverError, "载波搜索超时.*0.1 s"):
                 KeysightN9020A(resource).search_phase_noise_carrier(timeout_seconds=0.1)
         self.assertEqual(0.1, clock[0])

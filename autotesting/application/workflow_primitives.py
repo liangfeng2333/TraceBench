@@ -128,7 +128,8 @@ def primitive_action(runner, node, record):
             labels = runner.inputs[node["labels"]]
             if labels:
                 label = str(labels[index].get("name", f"增益点{index + 1}"))
-        passed = _passes_bounds(value, lower, upper, mode) if node["judge"] else None
+        has_limits = lower is not None or upper is not None
+        passed = _passes_bounds(value, lower, upper, mode) if node["judge"] and has_limits else None
         point = MeasurementPoint(label, value, node["unit"],
             (upper if upper is not None else lower) if node["judge"] else None, passed, metadata)
         runner.measurements.append(point)
@@ -145,7 +146,14 @@ def primitive_action(runner, node, record):
         if runner.power_sample_data:
             result = replace(result, metadata={**result.metadata, "channel_statistics_w": {
                 str(int(point.metadata["channel"])): point.value for point in runner.measurements if "channel" in point.metadata}})
-        if node["judgment"] == "all":
+        if node["judgment"] == "numeric_and_columns":
+            failures = [point.name for point in runner.measurements
+                        if "column_key" in point.metadata and point.passed is False]
+            primary_metadata = {**result.metadata, "primary_result_passed": result.passed}
+            if failures:
+                result = replace(result, status=TestStatus.FAILED, message=f"{result.message}；{'、'.join(failures)}不合格")
+            result = replace(result, metadata=primary_metadata)
+        elif node["judgment"] == "all":
             points = [point for point in runner.measurements if "column_key" not in point.metadata]
             judged = [point for point in points if point.passed is not None]
             status = TestStatus.MEASURED if not judged else TestStatus.PASSED if all(p.passed for p in judged) else TestStatus.FAILED

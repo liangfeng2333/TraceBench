@@ -35,13 +35,16 @@ UDP3305S-E 电压和限流的 SOURce 命令必须明确写出通道编号；省�
 | 连接角色 | 默认/已知指令集 | 驱动类 |
 |---|---|---|
 | 信号源 | Agilent E8251A | `AgilentE8251A` |
+| 频谱仪 | Rohde & Schwarz FSV3030 | `RohdeSchwarzFSV3030` |
 | 频谱仪 | Agilent/Keysight N9020A MXA | `KeysightN9020A` |
+| 频谱仪 | Agilent/Keysight N9030A PXA | `KeysightN9030A` |
 | 电源 | UNI-T UDP3305S-E | `UniTUDP3305SE` |
 | 电源 | RIGOL DP832 | `RigolDP832` |
 
 连接成功前仍会查询 `*IDN?`，但型号不再是连接白名单。已知型号使用其专属驱动；
 没有专属驱动时，根据用户在连接窗口勾选的角色直接使用兼容指令集：未知信号源使用
-E8251A 驱动，未知频谱仪使用 N9020A 驱动，完全未知的电源默认使用 DP832 驱动。
+E8251A 驱动，R&S 厂商的频谱仪优先使用 FSV3030 驱动，其余未知频谱仪使用 N9020A
+驱动，完全未知的电源默认使用 DP832 驱动。
 RIGOL 厂商的未知电源使用 DP832 指令集，UNI-T 厂商的未知电源使用 UDP3305S-E
 指令集。真实 `*IDN?` 型号仍会保存在连接状态中。
 
@@ -55,6 +58,13 @@ factory = SupportedInstrumentDriverFactory(
 
 只有 VISA 通信失败、`*IDN?` 无法读取或连接角色不存在时才拒绝连接。
 
+FSV3030 使用 R&S 的 Spectrum（`SAN`）模式、Marker、迹线和 PNG 截图命令，
+通过 `TRAC:X?` 读取仪器的实际频率轴。相噪流程需要 K40 选件，内置模板会用信号源
+频率设置相噪载波。已有自定义相噪流程可在搜索载波前加入“设置相噪载波频率”步骤。
+其他 R&S 型号的可用功能取决于设备、固件与选件。
+[R&S FSV3000 用户手册](https://www.rohde-schwarz.com/uk/manual/rs-fsva3000-fsv3000-user-manual_78701-616612.html)
+ · [R&S K40 相噪手册](https://www.rohde-schwarz.com/uk/manual/rs-fsv3-k40-phase-noise-user-manual_78701-616605.html)
+
 驱动的 `configure_cw()` 和 `configure_channel()` 只设置参数并确保输出关闭，不会自动
 加 RF 或电源输出。测试流程必须显式调用 `set_output(..., True)`，结束或异常退出时应在
 `finally` 中关闭输出。尚未封装的厂商命令可通过驱动的 `raw_resource` 属性访问。
@@ -66,4 +76,8 @@ PNOISE Log Plot、载波搜索、相噪偏移 Marker 和 Delta Marker。因此 I
 载波搜索使用 `FREQ:CARR:SEAR;*OPC`，轮询 `*ESR?` 的完成位，默认超时上限为
 18 秒。开始前读取并清除旧完成事件；等待期间检查命令/执行错误和流程取消，退出时
 恢复原 VISA 超时。超时或响应异常直接报错，不继续采集相噪。完成确认只表示搜索操作
-结束，不能单独保证已找到正确载波或相噪曲线已稳定，仍需在目标固件和信号条件下验证。
+结束。已识别的 Keysight X 系列还会检查本次搜索是否报告载波缺失。N9010A 无 RF 时也可能返回
+10 MHz 且没有新事件，因此自动搜索落在 10 MHz 时报告载波未确认。相噪标记读到 `9.91E+37`
+或 `-1.797693135E+308` 时，流程在同一频偏等待有效读数，最多等待 5 秒，超时后报告最后一次读数并执行清理。
+仍需确认输入端存在预期的载波；
+对变频 DUT，频谱仪应观察 DUT 输出频率，信号源频率可能与它不同。

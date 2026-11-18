@@ -18,8 +18,8 @@ def clone_steps(nodes, workflow, variables):
     copied = deepcopy(nodes)
     names = {}
     for node in walk_steps(copied):
-        for key in ('target', 'frequency_target', 'variable'):
-            if key in node and not (key == 'target' and node['action'] == 'append'):
+        for key in ('target', 'frequency_target', 'variable', 'totals_target'):
+            if node.get(key) and not (key == 'target' and node['action'] == 'append'):
                 old = node[key]
                 names.setdefault(old, old[:43] + '_copy_' + uuid4().hex[:10])
     for node in walk_steps(copied):
@@ -52,7 +52,7 @@ def clone_steps(nodes, workflow, variables):
                     if isinstance(rule, dict) and rule.get('kind') == 'value' and isinstance(rule.get('expression'), str):
                         rule['expression'] = expression(rule['expression'])
             elif isinstance(value, str):
-                if field.kind in {'expression', 'name', 'bool'}:
+                if field.kind in {'expression', 'name', 'bool'} or field.key == 'totals_target':
                     node[field.key] = expression(value)
                 elif value.startswith('${') and value.endswith('}'):
                     node[field.key] = bindings(value)

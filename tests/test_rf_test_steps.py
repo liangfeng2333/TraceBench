@@ -65,6 +65,9 @@ class FakeSpectrumAnalyzer:
     def configure_phase_noise_log_plot(self) -> None:
         self.calls.append(("configure_log_plot",))
 
+    def set_phase_noise_carrier_frequency_hz(self, frequency_hz) -> None:
+        self.calls.append(("carrier_frequency", frequency_hz))
+
     def set_phase_noise_decade_table(self, enabled) -> None:
         self.calls.append(("decade_table", enabled))
 

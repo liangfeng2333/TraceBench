@@ -9,11 +9,13 @@ from autotesting.application.workflow_modules import MODULES
 
 
 DEFAULT_METHOD_VERSION = 1
+METHOD_VERSIONS = {"testPowerWithConsumption": 4}
 DEFAULT_METHODS = MODULES + (
     ("P1dB", "testP1dB"),
     ("扫频", "testSweep"),
     ("保存曲线", "testSaveSpectrum"),
     ("截图", "testScreenshot"),
+    ("饱和功率与功耗", "testPowerWithConsumption"),
 )
 
 
@@ -37,7 +39,7 @@ def _load_template(method):
 
 
 def builtin_methods():
-    return [{"id": "builtin." + method, "name": name, "version": DEFAULT_METHOD_VERSION,
+    return [{"id": "builtin." + method, "name": name, "version": METHOD_VERSIONS.get(method, DEFAULT_METHOD_VERSION),
              "workflow": module_template(method), "builtin": True}
             for name, method in DEFAULT_METHODS]
 

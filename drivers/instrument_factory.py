@@ -3,10 +3,12 @@
 from typing import Dict, Mapping, Optional, Sequence, Tuple, Type
 
 from drivers.agilent_e8251a import AgilentE8251A
+from drivers.instrument_profiles import is_rohde_schwarz, is_rohde_schwarz_spectrum_analyzer
 from drivers.keysight_n9020a import KeysightN9020A
 from drivers.keysight_n9030a import KeysightN9030A
 from drivers.pyvisa_connector import VisaResource
 from drivers.rigol_dp832 import RigolDP832
+from drivers.rohde_schwarz_fsv3030 import RohdeSchwarzFSV3030
 from drivers.scpi_instrument import InstrumentDriverError, InstrumentIdentity, ScpiInstrument
 from drivers.unit_udp3305s_e import UniTUDP3305SE
 
@@ -24,7 +26,7 @@ class SupportedInstrumentDriverFactory:
 
     _ROLE_DRIVERS: Dict[str, Sequence[Type[ScpiInstrument]]] = {
         "signal_source": (AgilentE8251A,),
-        "spectrum_analyzer": (KeysightN9020A, KeysightN9030A),
+        "spectrum_analyzer": (RohdeSchwarzFSV3030, KeysightN9020A, KeysightN9030A),
         "power_supply": (UniTUDP3305SE, RigolDP832),
     }
 
@@ -70,6 +72,8 @@ class SupportedInstrumentDriverFactory:
         drivers = self._ROLE_DRIVERS.get(instrument_id)
         if drivers is None:
             raise UnsupportedInstrumentError(f"未知仪器角色: {instrument_id}")
+        if instrument_id == "spectrum_analyzer" and is_rohde_schwarz(identity.manufacturer):
+            return RohdeSchwarzFSV3030(resource, identity)
 
         normalized_model = self._normalize_model(identity.model)
         for driver_class in drivers:
@@ -86,6 +90,8 @@ class SupportedInstrumentDriverFactory:
         for role, drivers in self._ROLE_DRIVERS.items():
             if any(normalized_model == self._normalize_model(driver.MODEL) for driver in drivers):
                 return role
+        if is_rohde_schwarz_spectrum_analyzer(identity):
+            return "spectrum_analyzer"
         return self._DISCOVERY_MODEL_ROLES.get(normalized_model)
 
     def _select_fallback_driver(

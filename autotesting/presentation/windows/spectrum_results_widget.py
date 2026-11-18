@@ -7,7 +7,6 @@ from PySide6.QtCore import QPointF, Qt, QUrl
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QPainter, QPen
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QToolTip, QVBoxLayout, QWidget
 
-from autotesting.application.result_curves import smooth_curve
 from autotesting.presentation.windows.curve_processing_controls import CurveProcessingControls
 from autotesting.presentation.theme import CURVE_COLORS, style_chart
 from autotesting.presentation.windows.feedback_widgets import EmptyState
@@ -103,15 +102,16 @@ class SpectrumResultsWidget(QWidget):
         all_points = []
         notes = []
         palette = CURVE_COLORS
+        processing = self.processing.parameters
         for row in indices:
             trace = self.traces[row]
             original = list(zip(trace["frequencies_hz"], trace["amplitudes_dbm"]))
             try:
-                processed = smooth_curve(original, self.processing.method, self.processing.degree, self.processing.window)
+                processed = processing.process(original)
             except (ValueError, OverflowError) as exc:
                 notes.append(f"{self._trace_label(row)}：{exc}，显示原始曲线")
                 processed = original
-            if self.processing.method == "polynomial" and len(original) <= self.processing.degree:
+            if processing.method == "polynomial" and len(original) <= processing.degree:
                 notes.append("点数不足的曲线已自动降低拟合阶数")
             points = [QPointF(frequency / 1e6, power) for frequency, power in processed]
             series = QLineSeries()
@@ -144,7 +144,7 @@ class SpectrumResultsWidget(QWidget):
         self.chart.legend().setVisible(len(indices) > 1)
         self.empty_state.show_message(not all_points)
         self.chart.legend().setAlignment(Qt.AlignmentFlag.AlignBottom)
-        if self.processing.method == "spline":
+        if processing.method == "spline":
             notes.append("三次样条可能超出原始点范围；需要保形时可选择保形三次插值")
         count = sum(len(self.traces[row]["frequencies_hz"]) for row in indices)
         self.processing_status.setText("；".join([f"{len(indices)} 条迹线 · {count} 个采集点", *dict.fromkeys(notes)]))

@@ -15,6 +15,7 @@ class Field:
     choices: tuple = ()
     unit: str = ""
     advanced: bool = False
+    optional: bool = False
 
 
 @dataclass(frozen=True)
@@ -57,9 +58,10 @@ ACTIONS = {
         Field("parameters", "合格门限参数", "mapping", {}), Field("index", "逐点门限索引（-1 为整体）", default="-1"),
         Field("labels", "测量点名称参数组（留空不用）", "text", ""), Field("target", "保存限值裕量", "name", "margin"))),
     "result": Action("输出结构化结果", (EXPRESSION, UNIT,
-        Field("judgment", "判定来源", "choice", "numeric", (("主数值", "numeric"), ("全部测量点", "all"), ("最后测量点", "last"))),
+        Field("judgment", "判定来源", "choice", "numeric", (("主数值", "numeric"), ("主数值与结果列", "numeric_and_columns"), ("全部测量点", "all"), ("最后测量点", "last"))),
         Field("parameters", "主结果合格门限", "mapping", {}), Field("metadata", "结果信息", "mapping", {}),
-        Field("columns", "结果列（测量信息键: 数值列表）", "mapping", {}))),
+        Field("columns", "结果列（测量信息键: 数值列表）", "mapping", {}),
+        Field("show_primary", "同时显示主结果列", "bool", False, optional=True))),
     "module": Action("执行测试模块", (Field("method", "测试模块", "choice", "testGainSteps", MODULES),
         Field("parameters", "模块参数（${参数名} 引用输入）", "mapping", {}), TARGET)),
     "module_output": Action("输出模块完整结果", (Field("source", "模块结果变量", "name", "value"),)),
@@ -106,7 +108,8 @@ ACTIONS = {
         Field("count", "采样次数", default="1"),
         Field("interval", "采样间隔", default="0.1", unit="s"),
         Field("skip_disabled", "跳过关闭的通道", "bool", False),
-    ), category="电源", description="在此位置采集一轮或多轮功耗，供独立功耗统计项按名称读取。"),
+        Field("totals_target", "保存有效总功耗列表（选填）", "text", "", advanced=True, optional=True),
+    ), category="电源", description="在此位置采集一轮或多轮功耗，可将有效轮次的总功耗交给后续步骤。"),
     "scpi_write": Action("发送 SCPI 指令", (INSTRUMENT, COMMAND)),
     "scpi_query": Action("SCPI 查询数值", (INSTRUMENT, COMMAND, TARGET, UNIT)),
     "repeat": Action("循环：固定次数", (Field("count", "循环次数", default="1"), VARIABLE), (("body", "循环体"),)),
@@ -277,7 +280,7 @@ def search_actions(query="", category=None):
 
 def new_action(kind):
     spec = ACTIONS[kind]
-    return {"action": kind, **{f.key: deepcopy(f.default) for f in spec.fields},
+    return {"action": kind, **{f.key: deepcopy(f.default) for f in spec.fields if not f.optional},
             **{key: [] for key, _label in spec.branches}}
 
 

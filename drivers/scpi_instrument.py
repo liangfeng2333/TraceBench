@@ -2,14 +2,23 @@
 
 import math
 import threading
+import time
 from dataclasses import dataclass
-from typing import List, Optional, Sequence
+from typing import Callable, List, Optional, Sequence
 
 from drivers.pyvisa_connector import VisaResource
 
 
 class InstrumentDriverError(RuntimeError):
     """仪器身份、参数或 SCPI 通信错误。"""
+
+
+class PhaseNoiseDataNotReady(InstrumentDriverError):
+    """仪器确认了查询，但相噪迹线暂未给出有效读数。"""
+
+
+class SpectrumMarkerDataNotReady(InstrumentDriverError):
+    """仪器响应了频谱标记查询，但读数不可用。"""
 
 
 @dataclass(frozen=True)
@@ -131,12 +140,30 @@ class ScpiInstrument:
 
     def query_float(self, command: str) -> float:
         response = self.query(command)
+        return self._parse_float_response(command, response)
+
+    def _parse_float_response(self, command: str, response: str) -> float:
         try:
             return float(response)
         except ValueError as exc:
             raise InstrumentDriverError(
                 f"{self.MODEL} 返回的不是数值 [{command}]: {response}"
             ) from exc
+
+    def _query_spectrum_marker(self, prefix: str) -> SpectrumMarker:
+        values = []
+        for axis, label in (("X", "频率"), ("Y", "电平")):
+            command = f"{prefix}:{axis}?"
+            response = self.query(command)
+            value = self._parse_float_response(command, response)
+            # 未就绪的迹线可能返回 9.91E37 等超范围占位值。
+            if not math.isfinite(value) or abs(value) > 1e15:
+                model = self._identity.model if self._identity is not None else self.MODEL
+                raise SpectrumMarkerDataNotReady(
+                    f"{model} 频谱标记{label}读数无效 [{command}]: {response!r}"
+                )
+            values.append(value)
+        return SpectrumMarker(*values)
 
     def query_values(self, command: str) -> List[float]:
         return parse_float_list(self.query(command))
@@ -149,6 +176,57 @@ class ScpiInstrument:
 
     def wait_for_operation_complete(self) -> bool:
         return parse_boolean(self.query("*OPC?"))
+
+    def _wait_for_scpi_operation(
+        self, command: str, label: str, timeout_seconds: float,
+        check_cancelled: Optional[Callable[[], None]] = None,
+    ) -> None:
+        timeout = require_range(f"{label}超时(s)", timeout_seconds, 0.001, 3600.0)
+        with self._io_lock:
+            deadline = time.monotonic() + timeout
+            previous_timeout = self._resource.timeout
+
+            def check_remaining():
+                if check_cancelled is not None:
+                    check_cancelled()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise InstrumentDriverError(f"{label}超时（{timeout:g} s），未收到仪器完成确认")
+                self._resource.timeout = max(1, math.floor(remaining * 1000))
+                return remaining
+
+            def event_status():
+                check_remaining()
+                response = self.query("*ESR?")
+                check_remaining()
+                try:
+                    status = int(response)
+                except ValueError as exc:
+                    raise InstrumentDriverError(f"{label}状态响应异常: {response}") from exc
+                if not 0 <= status <= 255:
+                    raise InstrumentDriverError(f"{label}状态响应异常: {response}")
+                return status
+
+            try:
+                # ESR 为读后清零：先清掉上一次的 OPC，再等待本次操作的完成事件。
+                # 使用 *OPC 而非阻塞的 *OPC?，避免超时后留下迟到的完成响应。
+                event_status()
+                check_remaining()
+                self.write(f"{command};*OPC")
+                while True:
+                    status = event_status()
+                    if status & 0x3C:
+                        raise InstrumentDriverError(f"{label}失败（ESR={status}），仪器报告命令或执行错误")
+                    if status & 1:
+                        return
+                    time.sleep(min(0.05, check_remaining()))
+            except InstrumentDriverError as exc:
+                cause = exc.__cause__
+                if isinstance(cause, TimeoutError) or getattr(cause, "error_code", None) == -1073807339:
+                    raise InstrumentDriverError(f"{label}通信超时（上限 {timeout:g} s），未收到仪器完成确认") from exc
+                raise
+            finally:
+                self._resource.timeout = previous_timeout
 
     def system_error(self) -> str:
         return self.query("SYST:ERR?")

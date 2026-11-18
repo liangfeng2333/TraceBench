@@ -3,7 +3,9 @@
 import logging
 import math
 import ntpath
+import re
 import time
+from contextlib import ExitStack
 from dataclasses import dataclass
 from uuid import uuid4
 
@@ -103,3 +105,63 @@ def capture_screenshot(driver, timeout_seconds=15, image_format="auto"):
                         logger.warning("删除截图临时文件失败 [%s]: %s", remote, exc)
             finally:
                 driver.raw_resource.timeout = previous
+
+
+def capture_rohde_schwarz_screenshot(driver, timeout_seconds=15, image_format="auto"):
+    if image_format not in {"auto", "png"}:
+        raise InstrumentDriverError("FSV3030 截图请选择 auto 或 PNG")
+    timeout = require_range("截图传输超时(s)", timeout_seconds, 0.001, 3600)
+    with driver._io_lock:
+        resource = driver.raw_resource
+        previous_timeout = resource.timeout
+        deadline = time.monotonic() + timeout
+
+        def remaining():
+            seconds = deadline - time.monotonic()
+            if seconds <= 0:
+                raise InstrumentDriverError("截图传输超时")
+            resource.timeout = max(1, math.floor(seconds * 1000))
+            return seconds
+
+        def cleanup(command):
+            resource.timeout = 1000
+            try:
+                driver.write(command)
+            except InstrumentDriverError as exc:
+                logger.warning("恢复 R&S 截图状态失败 [%s]: %s", command, exc)
+
+        try:
+            with ExitStack() as stack:
+                remaining()
+                directory = driver.query("MMEM:CDIR?").strip('"')
+                if not ntpath.isabs(directory) or any(char in directory for char in '\r\n"'):
+                    raise InstrumentDriverError("仪器返回无效的截图临时目录")
+                remote = ntpath.join(directory, f"autotesting_capture_{uuid4().hex}.png")
+                remaining()
+                language = driver.query("HCOP:DEV:LANG?").upper()
+                if not re.fullmatch(r"[A-Z][A-Z0-9]*", language):
+                    raise InstrumentDriverError(f"无法识别当前截图格式: {language!r}")
+                remaining()
+                name = driver.query("MMEM:NAME?").strip('"')
+                if any(char in name for char in '\r\n"'):
+                    raise InstrumentDriverError("仪器返回无效的截图文件名")
+                if language != "PNG":
+                    stack.callback(cleanup, f"HCOP:DEV:LANG {language}")
+                    remaining()
+                    driver.write("HCOP:DEV:LANG PNG")
+                stack.callback(cleanup, f'MMEM:NAME "{name}"')
+                remaining()
+                driver.write(f'MMEM:NAME "{remote}"')
+                stack.callback(cleanup, f'MMEM:DEL "{remote}"')
+                driver._wait_for_scpi_operation("HCOP:IMM", "截图保存", remaining())
+                remaining()
+                data = bytes(resource.query_binary_values(
+                    f'MMEM:DATA? "{remote}"', datatype="B", container=bytes, expect_termination=False))
+                remaining()
+                return validate_screenshot(data, "png")
+        except InstrumentDriverError:
+            raise
+        except Exception as exc:
+            raise InstrumentDriverError(f"仪器截图文件传输失败: {exc}") from exc
+        finally:
+            resource.timeout = previous_timeout

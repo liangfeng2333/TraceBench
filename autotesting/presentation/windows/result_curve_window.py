@@ -7,9 +7,10 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QCursor, QPainter, QPen
 from PySide6.QtWidgets import QDialog, QFileDialog, QLabel, QLineEdit, QListWidgetItem, QMessageBox, QToolTip, QVBoxLayout
 
-from autotesting.application.result_curves import METHODS, curve_segments, smooth_curve
+from autotesting.application.result_curves import curve_segments
 from autotesting.presentation.generated.result_curve_window_ui import Ui_ResultCurveDialog
 from autotesting.presentation.theme import CURVE_COLORS, set_role, style_chart
+from autotesting.presentation.windows.curve_processing_controls import CurveProcessingParameters
 from autotesting.presentation.windows.feedback_widgets import EmptyState
 
 
@@ -32,8 +33,7 @@ class ResultCurveDialog(QDialog):
         self.ui.pnLayout.insertWidget(1, self.pn_search)
         self.pn_search.textChanged.connect(self._filter_pns)
         self.ui.summaryLabel.setText(f"{len(data.curves)} 个 PN · {len(data.labels)} 个测试项 · 选区结果快照")
-        for method, label in METHODS:
-            self.ui.methodCombo.addItem(label, method)
+        self.processing = CurveProcessingParameters(self.ui, self)
         units = dict.fromkeys(value.unit for curve in data.curves for value in curve.values if value is not None)
         for unit in units:
             self.ui.unitCombo.addItem(unit or "未标注单位", unit)
@@ -70,11 +70,8 @@ class ResultCurveDialog(QDialog):
         self.cursor_readout = QLabel("悬停曲线查看读数；单击图例隐藏曲线，通过左侧勾选重新显示。")
         set_role(self.cursor_readout, "muted")
         self.ui.rootLayout.insertWidget(self.ui.rootLayout.count() - 1, self.cursor_readout)
-        self.ui.methodCombo.currentIndexChanged.connect(self.redraw)
+        self.processing.changed.connect(self.redraw)
         self.ui.unitCombo.currentIndexChanged.connect(self.redraw)
-        self.ui.degreeSpin.valueChanged.connect(self.redraw)
-        self.ui.windowSpin.valueChanged.connect(self._window_changed)
-        self.ui.showRawCheck.toggled.connect(self.redraw)
         self.ui.pnList.itemChanged.connect(self.redraw)
         self.ui.selectAllButton.clicked.connect(lambda: self._select_all(True))
         self.ui.selectNoneButton.clicked.connect(lambda: self._select_all(False))
@@ -96,12 +93,6 @@ class ResultCurveDialog(QDialog):
                 item.setCheckState(Qt.CheckState.Unchecked if item.checkState() == Qt.CheckState.Checked
                                    else Qt.CheckState.Checked)
                 break
-
-    def _window_changed(self, value):
-        if value % 2 == 0:
-            self.ui.windowSpin.setValue(value + 1)
-        else:
-            self.redraw()
 
     def _select_all(self, enabled):
         self.ui.pnList.blockSignals(True)
@@ -140,11 +131,7 @@ class ResultCurveDialog(QDialog):
         QToolTip.showText(QCursor.pos(), f"PN：{pn}\n测试项：{label}\n结果：{point.y():.10g} {unit}", self.view)
 
     def redraw(self, *_):
-        method, unit = self.ui.methodCombo.currentData(), self.ui.unitCombo.currentData()
-        self.ui.degreeSpin.setEnabled(method == "polynomial")
-        self.ui.degreeLabel.setEnabled(method == "polynomial")
-        self.ui.windowSpin.setEnabled(method == "average")
-        self.ui.windowLabel.setEnabled(method == "average")
+        method, unit = self.processing.method, self.ui.unitCombo.currentData()
         self.chart.zoomReset()
         self.chart.removeAllSeries()
         all_points, visible, reduced = [], 0, False
@@ -160,7 +147,7 @@ class ResultCurveDialog(QDialog):
             color = QColor(PALETTE[i % len(PALETTE)])
             for segment in segments:
                 try:
-                    points = smooth_curve(segment, method, self.ui.degreeSpin.value(), self.ui.windowSpin.value())
+                    points = self.processing.process(segment)
                 except (ValueError, OverflowError) as exc:
                     errors.append(f"{curve.pn}：{exc}")
                     points = segment
