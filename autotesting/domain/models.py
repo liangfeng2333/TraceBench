@@ -13,6 +13,22 @@ class ConfigurationError(ValueError):
 
 SERIAL_COMMAND_KEYS = ("BeforeTestCommands", "AfterTestCommands")
 BUTTON_TEST_IDS = ("B1", "B2", "B3", "B4", "B5")
+SERIES_POWER_CHANNEL = 5
+TRACK_POWER_CHANNEL = 6
+POWER_CONTROL_CHANNELS = {1: "CH1", 2: "CH2", 3: "CH3", SERIES_POWER_CHANNEL: "SER（CH1+CH2）"}
+POWER_SAMPLE_CHANNELS = {**POWER_CONTROL_CHANNELS, TRACK_POWER_CHANNEL: "跟踪总功耗（CH1+CH2）"}
+POWER_MODES = {"": "保持仪器模式", "independent": "独立模式", "track": "DP832 同步跟踪", "series": "UDP3305S-E 串联 SER"}
+POWER_SETTING_KEYS = ("PowerConfigEnabled", "PowerOn", "PowerOff")
+POWER_SAMPLE_CHANNEL_LABELS = {str(channel): label for channel, label in POWER_SAMPLE_CHANNELS.items()}
+
+
+def validate_power_sample_channels(channels) -> None:
+    if (not isinstance(channels, (list, tuple)) or not channels
+            or any(type(channel) is not int or channel not in POWER_SAMPLE_CHANNELS for channel in channels)):
+        raise ConfigurationError("请选择至少一个功耗采样通道")
+    combined = {SERIES_POWER_CHANNEL, TRACK_POWER_CHANNEL}.intersection(channels)
+    if len(combined) > 1 or (combined and {1, 2}.intersection(channels)):
+        raise ConfigurationError("SER 或跟踪总功耗已包含 CH1 和 CH2，请只选择一种采集方式")
 
 
 def parse_serial_commands(value: Any) -> Tuple[bytes, ...]:
@@ -44,6 +60,7 @@ class PowerControl:
     voltage: float = 0.0
     current: Optional[float] = None
     channels: Tuple["PowerControl", ...] = ()
+    mode: str = ""
 
     @property
     def channel_controls(self) -> Tuple["PowerControl", ...]:
@@ -57,20 +74,23 @@ class PowerControl:
         channel = data.get("Channel", 1)
         voltage = data.get("Voltage", 0.0)
         current = data.get("Current")
+        mode = data.get("Mode", "")
+        if not isinstance(mode, str) or mode not in POWER_MODES:
+            raise ConfigurationError("电源模式无效")
         if not isinstance(enabled, bool):
             raise ConfigurationError("电源控制 Enabled 必须是布尔值")
         if "Channels" in data:
             entries = data["Channels"]
             if not isinstance(entries, list) or not entries:
                 raise ConfigurationError("电源控制至少选择一个通道")
-            if any(not isinstance(entry, dict) or "Channels" in entry for entry in entries):
+            if any(not isinstance(entry, dict) or "Channels" in entry or "Mode" in entry for entry in entries):
                 raise ConfigurationError("各电源通道必须分别配置 Channel、Voltage 和可选 Current")
             channels = tuple(cls.from_mapping(entry) for entry in entries)
             if len({entry.channel for entry in channels}) != len(channels):
                 raise ConfigurationError("电源通道不能重复")
-            return cls(enabled=enabled, channels=channels)
-        if type(channel) is not int or channel not in (1, 2, 3):
-            raise ConfigurationError("电源通道必须是 1、2 或 3")
+            return cls(enabled=enabled, channels=channels, mode=mode)
+        if type(channel) is not int or channel not in POWER_CONTROL_CHANNELS:
+            raise ConfigurationError("电源通道必须是 CH1、CH2、CH3 或 SER")
         if (isinstance(voltage, bool) or not isinstance(voltage, (int, float))
                 or not math.isfinite(voltage) or voltage < 0):
             raise ConfigurationError("电源电压必须是非负的有限数值（V）")
@@ -78,17 +98,51 @@ class PowerControl:
                 isinstance(current, bool) or not isinstance(current, (int, float))
                 or not math.isfinite(current) or current < 0):
             raise ConfigurationError("电源限流必须是非负的有限数值（A）")
-        return cls(enabled, channel, float(voltage), float(current) if current is not None else None)
+        return cls(enabled, channel, float(voltage), float(current) if current is not None else None, mode=mode)
 
     def to_mapping(self) -> Dict[str, Any]:
+        result = {"Enabled": self.enabled}
+        if self.mode:
+            result["Mode"] = self.mode
         if self.channels:
-            return {"Enabled": self.enabled, "Channels": [
+            result["Channels"] = [
                 {key: value for key, value in entry.to_mapping().items() if key != "Enabled"}
-                for entry in self.channels]}
-        result = {"Enabled": self.enabled, "Channel": self.channel, "Voltage": self.voltage}
+                for entry in self.channels]
+            return result
+        result.update(Channel=self.channel, Voltage=self.voltage)
         if self.current is not None:
             result["Current"] = self.current
         return result
+
+
+def validate_power_settings(parameters) -> None:
+    if "PowerConfigEnabled" in parameters and type(parameters["PowerConfigEnabled"]) is not bool:
+        raise ConfigurationError("启用电源配置必须是布尔值")
+    on = PowerControl.from_mapping(parameters.get("PowerOn", {}))
+    off = PowerControl.from_mapping(parameters.get("PowerOff", {}))
+    channels = {entry.channel: entry for entry in on.channel_controls}
+    off_channels = {entry.channel for entry in off.channel_controls}
+    for selected in (channels.keys(), off_channels):
+        if SERIES_POWER_CHANNEL in selected and {1, 2}.intersection(selected):
+            raise ConfigurationError("SER 与 CH1、CH2 不能同时操作")
+    if off.mode:
+        raise ConfigurationError("电源模式应在测试前配置")
+    series = SERIES_POWER_CHANNEL in channels
+    if (on.mode == "series" and not series) or (series and on.mode in {"track", "independent"}):
+        raise ConfigurationError("SER 模式需要配置串联通道，可同时配置 CH3")
+    if on.enabled and on.mode == "track":
+        if not {1, 2} <= channels.keys() or channels[1].voltage != channels[2].voltage:
+            raise ConfigurationError("同步跟踪需要同时选择 CH1、CH2，并设置相同电压")
+    if on.mode == "track" or series:
+        limits = ({1: (30.0, 3.0), 2: (30.0, 3.0), 3: (5.0, 3.0)} if on.mode == "track"
+                  else {3: (6.0, 3.0), SERIES_POWER_CHANNEL: (60.0, 5.0)})
+        for channel, entry in channels.items():
+            voltage, current = limits[channel]
+            if entry.voltage > voltage or (entry.current is not None and entry.current > current):
+                raise ConfigurationError(f"{POWER_CONTROL_CHANNELS[channel]} 超出 {voltage:g} V / {current:g} A 的范围")
+    if on.enabled and off.enabled and ((series and {1, 2}.intersection(off_channels)) or (
+            on.mode in {"independent", "track"} and SERIES_POWER_CHANNEL in off_channels)):
+        raise ConfigurationError("测试后关闭的通道应与测试前配置的电源模式一致")
 
 
 @dataclass(frozen=True)
@@ -134,12 +188,11 @@ class TestItem:
         for key in ("DefaultSelected", "PauseOnFailure"):
             if key in self.parameters and not isinstance(self.parameters[key], bool):
                 raise ConfigurationError(f"测试项 {self.item_id} 的 {key} 必须是布尔值")
-        for key in ("PowerOn", "PowerOff"):
-            if key in self.parameters:
-                try:
-                    PowerControl.from_mapping(self.parameters[key])
-                except ConfigurationError as exc:
-                    raise ConfigurationError(f"测试项 {self.item_id} 的 {key}: {exc}") from exc
+        if any(key in self.parameters for key in POWER_SETTING_KEYS):
+            try:
+                validate_power_settings(self.parameters)
+            except ConfigurationError as exc:
+                raise ConfigurationError(f"测试项 {self.item_id} 的电源配置: {exc}") from exc
         for key in SERIAL_COMMAND_KEYS:
             if key in self.parameters:
                 try:
@@ -174,6 +227,10 @@ class TestItem:
     @property
     def power_off(self) -> PowerControl:
         return PowerControl.from_mapping(self.parameters.get("PowerOff", {}))
+
+    @property
+    def power_config_enabled(self) -> bool:
+        return self.parameters.get("PowerConfigEnabled", self.power_on.enabled or self.power_off.enabled)
 
     @classmethod
     def from_entry(cls, entry: Mapping[str, Any]) -> "TestItem":

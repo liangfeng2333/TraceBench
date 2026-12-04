@@ -102,7 +102,10 @@ class _TrackedInstrument:
                 self._event("preset", True)
                 return False
             try:
-                self.raw.preset()
+                if getattr(type(self.raw), "preset_for_test", None) is None:
+                    self.raw.preset()
+                else:
+                    self.raw.preset_for_test()
                 self.manager.test_session.suspend(self.raw)
             except Exception:
                 self.invalidate("复位失败")
@@ -126,6 +129,17 @@ class _TrackedInstrument:
         def invoke(*args, **kwargs):
             with self._lock:
                 try:
+                    if name == "set_power_mode":
+                        try:
+                            return member(*args, **kwargs)
+                        finally:
+                            self.invalidate("电源模式配置")
+                    if name in {"calibrate_noise_figure", "measure_noise_figure", "verify_noise_figure_calibrations"}:
+                        # NF 校准和噪声源数据由仪器的 NF 应用持有，避免自动预置。
+                        try:
+                            return member(*args, **kwargs)
+                        finally:
+                            self.invalidate("噪声系数模式操作")
                     if name in {"write", "query", "read"}:
                         # 原始指令可能改变模式或测量状态；指令序列执行期间不插入复位。
                         self.invalidate("原始 SCPI 指令")

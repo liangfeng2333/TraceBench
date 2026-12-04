@@ -204,44 +204,22 @@ class Ui_ConfigEditorDialog(object):
 
         self.itemOptionsLayout.addWidget(self.pauseOnFailureCheckBox)
 
+        self.powerConfigCheckBox = QCheckBox(self.itemGroup)
+        self.powerConfigCheckBox.setObjectName(u"powerConfigCheckBox")
+
+        self.itemOptionsLayout.addWidget(self.powerConfigCheckBox)
+
+        self.powerConfigButton = QPushButton(self.itemGroup)
+        self.powerConfigButton.setObjectName(u"powerConfigButton")
+
+        self.itemOptionsLayout.addWidget(self.powerConfigButton)
+
         self.itemOptionsSpacer = QSpacerItem(40, 20, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
         self.itemOptionsLayout.addItem(self.itemOptionsSpacer)
 
 
         self.itemForm.setLayout(3, QFormLayout.ItemRole.FieldRole, self.itemOptionsLayout)
-
-        self.powerOnLayout = QHBoxLayout()
-        self.powerOnLayout.setSpacing(4)
-        self.powerOnLayout.setObjectName(u"powerOnLayout")
-        self.powerOnCheckBox = QCheckBox(self.itemGroup)
-        self.powerOnCheckBox.setObjectName(u"powerOnCheckBox")
-
-        self.powerOnLayout.addWidget(self.powerOnCheckBox)
-
-        self.powerOnChannelsHost = QWidget(self.itemGroup)
-        self.powerOnChannelsHost.setObjectName(u"powerOnChannelsHost")
-
-        self.powerOnLayout.addWidget(self.powerOnChannelsHost)
-
-
-        self.itemForm.setLayout(4, QFormLayout.ItemRole.FieldRole, self.powerOnLayout)
-
-        self.powerOffLayout = QHBoxLayout()
-        self.powerOffLayout.setSpacing(4)
-        self.powerOffLayout.setObjectName(u"powerOffLayout")
-        self.powerOffCheckBox = QCheckBox(self.itemGroup)
-        self.powerOffCheckBox.setObjectName(u"powerOffCheckBox")
-
-        self.powerOffLayout.addWidget(self.powerOffCheckBox)
-
-        self.powerOffChannelsHost = QWidget(self.itemGroup)
-        self.powerOffChannelsHost.setObjectName(u"powerOffChannelsHost")
-
-        self.powerOffLayout.addWidget(self.powerOffChannelsHost)
-
-
-        self.itemForm.setLayout(5, QFormLayout.ItemRole.FieldRole, self.powerOffLayout)
 
 
         self.detailsLayout.addWidget(self.itemGroup)
@@ -363,14 +341,8 @@ class Ui_ConfigEditorDialog(object):
 #if QT_CONFIG(tooltip)
         self.pauseOnFailureCheckBox.setToolTip(QCoreApplication.translate("ConfigEditorDialog", u"\u53d6\u6d88\u540e\uff0c\u8be5\u6d4b\u8bd5\u9879\u5931\u8d25\u65f6\u7ee7\u7eed\u6267\u884c\u4e0b\u4e00\u9879\uff1b\u5355\u72ec\u6d4b\u8bd5\u4ecd\u5728\u5b8c\u6210\u540e\u6682\u505c", None))
 #endif // QT_CONFIG(tooltip)
-        self.powerOnCheckBox.setText(QCoreApplication.translate("ConfigEditorDialog", u"\u5f00\u542f\u7535\u6e90", None))
-#if QT_CONFIG(tooltip)
-        self.powerOnCheckBox.setToolTip(QCoreApplication.translate("ConfigEditorDialog", u"\u6d4b\u8bd5\u6b64\u9879\u524d\u8bbe\u7f6e\u7535\u538b\u3001\u9650\u6d41\u5e76\u5f00\u542f\u6240\u9009\u901a\u9053\uff1b\u7535\u6e90\u672a\u8fde\u63a5\u6216\u64cd\u4f5c\u5931\u8d25\u65f6\u7ee7\u7eed\u6d4b\u8bd5", None))
-#endif // QT_CONFIG(tooltip)
-        self.powerOffCheckBox.setText(QCoreApplication.translate("ConfigEditorDialog", u"\u5173\u95ed\u7535\u6e90", None))
-#if QT_CONFIG(tooltip)
-        self.powerOffCheckBox.setToolTip(QCoreApplication.translate("ConfigEditorDialog", u"\u6b64\u9879\u6d4b\u8bd5\u6b63\u5e38\u5b8c\u6210\u540e\u5173\u95ed\u6240\u9009\u901a\u9053\uff1b\u6d4b\u8bd5\u62a5\u9519\u6216\u53d6\u6d88\u65f6\u4fdd\u6301\u8f93\u51fa\u72b6\u6001\uff0c\u7535\u6e90\u64cd\u4f5c\u5931\u8d25\u4e0d\u5f71\u54cd\u6d4b\u8bd5", None))
-#endif // QT_CONFIG(tooltip)
+        self.powerConfigCheckBox.setText(QCoreApplication.translate("ConfigEditorDialog", u"\u542f\u7528\u7535\u6e90\u914d\u7f6e", None))
+        self.powerConfigButton.setText(QCoreApplication.translate("ConfigEditorDialog", u"\u7535\u6e90\u914d\u7f6e\u2026", None))
         self.parametersLabel.setText(QCoreApplication.translate("ConfigEditorDialog", u"\u6d4b\u8bd5\u53c2\u6570", None))
         ___qtablewidgetitem = self.parameterTable.horizontalHeaderItem(0)
         ___qtablewidgetitem.setText(QCoreApplication.translate("ConfigEditorDialog", u"\u53c2\u6570", None))

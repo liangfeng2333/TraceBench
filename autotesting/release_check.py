@@ -5,7 +5,17 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import traceback
+
+
+def _wait_for_window(application, predicate):
+    deadline = time.monotonic() + 10
+    while not predicate():
+        application.app.processEvents()
+        if time.monotonic() >= deadline:
+            raise TimeoutError('等待窗口后台任务超时')
+        time.sleep(.005)
 
 
 def run_release_check(report_path):
@@ -14,7 +24,7 @@ def run_release_check(report_path):
     report = {'success': False, 'frozen': bool(getattr(sys, 'frozen', False)),
               'executable': sys.executable, 'python': sys.version}
     try:
-        from autotesting import __version__
+        from autotesting import APP_NAME, __version__
         from autotesting.application.method_templates import builtin_methods, workflow_digest
         from autotesting.application.workflow_test_step import validate_workflow
         from autotesting.network_check import check_python_vxi11
@@ -25,9 +35,12 @@ def run_release_check(report_path):
 
         report['version'] = __version__
         entries = builtin_methods()
-        assert len(entries) == 11
+        assert len(entries) == 12
         assert {e['id']: e['version'] for e in entries if e['version'] != 1} == {
-            'builtin.testPowerWithConsumption': 4,
+            'builtin.testSweep': 2,
+            'builtin.testSaveSpectrum': 2,
+            'builtin.testScreenshot': 2,
+            'builtin.testPowerWithConsumption': 8,
         }
         for entry in entries:
             validate_workflow(entry['workflow'])
@@ -58,11 +71,13 @@ def run_release_check(report_path):
             os.environ['AUTOTESTING_DATA_DIR'] = directory
             application = None
             try:
-                application = AutoTestingApplication(['AutoTesting'])
-                application.app.processEvents()
+                application = AutoTestingApplication([APP_NAME])
+                _wait_for_window(application, lambda: not application.main_window.project_restore_pending)
+                assert application.app.applicationDisplayName() == 'TraceBench'
+                assert not application.app.windowIcon().pixmap(20, 20).isNull()
                 assert application.config_service.project_names == ('Demo-LNB', 'Demo-BUC')
-                assert len(application.config_service.config.test_items) == 32
-                assert [len(c.test_items) for c in application.config_service.configs] == [32, 22]
+                assert len(application.config_service.config.test_items) == 34
+                assert [len(c.test_items) for c in application.config_service.configs] == [34, 23]
                 report['projects'] = [c.project.name for c in application.config_service.configs]
                 assert application.main_window.ui.tableWidget.rowCount() == 0
                 application.main_window.grab().save(str(report_path.with_suffix('.png')))
@@ -97,8 +112,7 @@ def run_release_check(report_path):
             finally:
                 if application is not None:
                     application.main_window.close()
-                    for _ in range(10):
-                        application.app.processEvents()
+                    _wait_for_window(application, lambda: application.main_window._shutdown_complete)
                     del application
                 if old_data is None:
                     os.environ.pop('AUTOTESTING_DATA_DIR', None)

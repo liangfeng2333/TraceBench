@@ -198,15 +198,23 @@ class InstrumentConnectionService:
             except Exception as exc:
                 errors.append(f"{label}: {exc}")
 
-        for instrument_id, session in list(self._sessions.items()):
+        sessions = tuple(self._sessions.items())
+        for instrument_id, session in sessions:
             label = self._definitions[instrument_id].display_name
             if instrument_id == "signal_source" and hasattr(session, "set_output"):
                 attempt(f"关闭{label} RF 输出", lambda: session.set_output(False))
                 if hasattr(session, "set_modulation_output"):
                     attempt(f"关闭{label}调制", lambda: session.set_modulation_output(False))
             if instrument_id == "power_supply" and hasattr(session, "set_output"):
-                for channel in getattr(session, "CHANNEL_LIMITS", {}):
-                    attempt(f"关闭{label} CH{channel}", lambda ch=channel: session.set_output(ch, False))
+                close_outputs = getattr(session, "shutdown_outputs", None)
+                if close_outputs is not None:
+                    attempt(f"关闭{label}全部输出", close_outputs)
+                else:
+                    for channel in getattr(session, "CHANNEL_LIMITS", {}):
+                        attempt(f"关闭{label} CH{channel}", lambda ch=channel: session.set_output(ch, False))
+        # 在释放任意网络会话前，先尝试关闭所有输出。
+        for instrument_id, session in sessions:
+            label = self._definitions[instrument_id].display_name
             attempt(f"释放{label}连接", session.close)
             self._sessions.pop(instrument_id, None)
         close_connector = getattr(self._connector, "close", None)

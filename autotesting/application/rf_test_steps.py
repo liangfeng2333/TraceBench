@@ -12,7 +12,7 @@ from datetime import datetime
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, MutableMapping, Optional, Protocol, Sequence, Tuple
 
-from autotesting.domain.models import TestItem
+from autotesting.domain.models import ConfigurationError, TestItem, validate_power_sample_channels
 from autotesting.domain.test_results import MeasurementPoint, TestResult, TestStatus
 from autotesting.application.ports import SerialCommandSender, WorkflowPrompt
 
@@ -105,6 +105,8 @@ class SpectrumAnalyzer(Protocol):
 
     def set_continuous_sweep(self, enabled: bool) -> None: ...
 
+    def single_sweep(self) -> None: ...
+
     def peak_marker(self, marker: int = 1): ...
 
     def minimum_marker(self, marker: int = 1): ...
@@ -141,6 +143,8 @@ class SpectrumAnalyzer(Protocol):
 
 
 class PowerSupply(Protocol):
+    def set_power_mode(self, mode: str) -> None: ...
+
     def set_voltage(self, channel: int, voltage_v: float) -> None: ...
 
     def get_voltage_setpoint(self, channel: int) -> float: ...
@@ -200,6 +204,7 @@ class TestExecutionContext:
     pn: str = ""
     run_started_at: Optional[datetime] = None
     workflow_prompt: Optional[WorkflowPrompt] = None
+    noise_figure: Optional["NoiseFigureService"] = None
 
     def record_measurement(self, point):
         if self.on_measurement is not None:
@@ -603,9 +608,10 @@ def power_channels(item: TestItem) -> List[int]:
     value = item.parameters.get("PowerChannels")
     if type(value) is int:
         value = [value]
-    if (not isinstance(value, (list, tuple)) or not value
-            or any(type(channel) is not int or channel not in (1, 2, 3) for channel in value)):
-        StepParameters(item)._invalid("PowerChannels", "请选择至少一个电源通道（1～3）")
+    try:
+        validate_power_sample_channels(value)
+    except ConfigurationError as exc:
+        StepParameters(item)._invalid("PowerChannels", str(exc))
     return list(dict.fromkeys(value))
 
 

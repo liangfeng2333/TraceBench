@@ -7,6 +7,7 @@ from threading import Event, Thread
 from typing import Callable, Sequence
 
 from autotesting.application.rf_test_steps import PowerSupply, TestExecutionCancelled
+from autotesting.domain.models import POWER_SAMPLE_CHANNEL_LABELS
 from autotesting.domain.test_results import TestStatus
 
 
@@ -63,7 +64,8 @@ def select_power_samples(result, channels, point=""):
     errors = result.metadata.get("power_sample_errors", {}) if not point else {}
     if invalid:
         errors = {**errors, **{key: value for sample in invalid for key, value in sample["errors"].items()}}
-    details = "；".join(f"CH{channel}: {errors[channel]}" for channel in (selected or sorted(errors)) if channel in errors)
+    details = "；".join(f"{POWER_SAMPLE_CHANNEL_LABELS.get(channel, f'CH{channel}')}: {errors[channel]}"
+                       for channel in (selected or sorted(errors)) if channel in errors)
     label = f"「{point}」" if point else ""
     return valid, invalid, (f"{label}功耗采样失败（0 轮有效，{len(invalid)} 轮无效）: {details}"
                             if details else "缺少所选通道的功耗采样，请重测依赖项")
@@ -105,7 +107,8 @@ class PowerSampler:
         sample = read_power_sample(self._get_supply, self._channels, self._started_at)
         for channel, error in sample["errors"].items():
             if channel not in self.errors:
-                logger.warning("电源 CH%s 功耗采样失败，继续原测试项: %s", channel, error)
+                logger.warning("电源 %s 功耗采样失败，继续原测试项: %s",
+                               POWER_SAMPLE_CHANNEL_LABELS.get(channel, f"CH{channel}"), error)
         self.errors.update(sample["errors"])
         self.samples.append(sample)
 

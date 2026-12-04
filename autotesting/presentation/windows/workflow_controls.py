@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
 from autotesting.application.workflow_expressions import Expression, TYPE_LABELS, ValueType, value_type
 from autotesting.application.workflow_inputs import parse_input_text,validate_input_value
 from autotesting.application.workflow_schema import CATEGORIES, search_actions
-from autotesting.domain.models import ConfigurationError
+from autotesting.domain.models import ConfigurationError, POWER_SAMPLE_CHANNELS
 from autotesting.presentation.windows.workflow_expression_edit import ExpressionEdit
 from autotesting.presentation.windows.combo_wheel_guard import ScrollSafeComboBox
 from autotesting.application.workflow_text import RUNTIME_TEXT_DEFAULTS
@@ -225,7 +225,8 @@ class ValueEditor(QWidget):
             valid_fixed = literal is not None and (not self.choices or any(v == literal for _, v in self.choices))
             if valid_fixed:
                 self.mode.setCurrentIndex(0)
-                if isinstance(self.fixed, QLineEdit): self.fixed.setText(", ".join(str(v) for v in literal) if isinstance(literal,list) else str(literal))
+                if isinstance(self.fixed, QLineEdit):
+                    self.fixed.setText(str(literal))
                 elif isinstance(self.fixed, QCheckBox): self.fixed.setChecked(literal is True)
                 else: self.fixed.setCurrentIndex(self.fixed.findData(literal))
             else:
@@ -735,8 +736,11 @@ class DependencyEditor(QWidget):
         layout.addRow('通道来源',self.channel_source)
         self.channels=QWidget();row=QHBoxLayout(self.channels);row.setContentsMargins(0,0,0,0)
         self.checkboxes=[]
-        for ch in (1,2,3):
-            box=QCheckBox(f'CH{ch}');box.setChecked(isinstance(channels,list) and ch in channels);row.addWidget(box);self.checkboxes.append(box)
+        for channel, label in POWER_SAMPLE_CHANNELS.items():
+            box = QCheckBox(label)
+            box.setChecked(isinstance(channels, list) and channel in channels)
+            row.addWidget(box)
+            self.checkboxes.append(box)
         layout.addRow('采样通道（指定采样点时，留空使用该点配置）',self.channels)
         layout.setRowVisible(self.channel_source,power);layout.setRowVisible(self.channels,power and self.channel_source.currentData()=='fixed')
         self.channel_source.currentIndexChanged.connect(lambda *_:layout.setRowVisible(self.channels,power and self.channel_source.currentData()=='fixed'))
@@ -752,7 +756,8 @@ class DependencyEditor(QWidget):
             if self.items.item(i).checkState()==Qt.CheckState.Checked] if key=='fixed' else '${'+str(key)+'}'}
         if self.power:
             key=self.channel_source.currentData()
-            result['PowerChannels']=[i for i,box in enumerate(self.checkboxes,1) if box.isChecked()] if key=='fixed' else '${'+str(key)+'}'
+            result['PowerChannels'] = ([channel for channel, box in zip(POWER_SAMPLE_CHANNELS, self.checkboxes)
+                                        if box.isChecked()] if key == 'fixed' else '${' + str(key) + '}')
             point = self.power_point.value()
             if point:
                 result["PowerSamplePoint"] = point

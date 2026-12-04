@@ -91,10 +91,10 @@ class ConfigurationUpdatesTest(unittest.TestCase):
 
     def test_multichannel_editor_persists_independent_values_and_blank_limit(self):
         dialog = self.editor()
-        on = dialog.power_controls['powerOn']
-        off = dialog.power_controls['powerOff']
-        dialog.ui.powerOnCheckBox.setChecked(True)
-        dialog.ui.powerOffCheckBox.setChecked(True)
+        on = dialog.power_settings.on
+        off = dialog.power_settings.off
+        dialog.power_settings.on_enabled.setChecked(True)
+        dialog.power_settings.off_enabled.setChecked(True)
         on.checkboxes[2].setChecked(True)
         off.checkboxes[2].setChecked(True)
         on.voltage_edits[0].setText('5')
@@ -109,7 +109,7 @@ class ConfigurationUpdatesTest(unittest.TestCase):
         self.assertEqual([5, 12], [entry.voltage for entry in result.power_on.channel_controls])
         self.assertEqual([0.25, None], [entry.current for entry in result.power_on.channel_controls])
         self.assertEqual([1, 3], [entry.channel for entry in result.power_off.channel_controls])
-        reopened.power_controls['powerOn'].current_edits[2].setText('-1')
+        reopened.power_settings.on.current_edits[2].setText('-1')
         with self.assertRaises(ConfigurationError):
             reopened.build_config()
         self.assertNotIn('PowerOn', config.test_items[1].parameters)
@@ -190,7 +190,7 @@ class ConfigurationUpdatesTest(unittest.TestCase):
 
     def test_delete_dialog_cancel_confirm_and_failed_write(self):
         self.load()
-        dialog = ProjectLibraryDialog(self.service, self.service.delete_projects)
+        dialog = ProjectLibraryDialog(self.service, Mock(), self.service.delete_projects)
         self.addCleanup(dialog.close)
         dialog.project_list.item(1).setSelected(True)
         with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.No):
@@ -248,8 +248,8 @@ class ConfigurationUpdatesTest(unittest.TestCase):
         editor = self.editor()
         self.select(editor)
         editor.ui.pauseOnFailureCheckBox.setChecked(False)
-        editor.ui.powerOnCheckBox.setChecked(True)
-        editor.power_controls['powerOn'].checkboxes[2].setChecked(True)
+        editor.power_settings.on_enabled.setChecked(True)
+        editor.power_settings.on.checkboxes[2].setChecked(True)
         editor.sync_selected_parameters([('parameter', 'SettlingTime'), ('option', 'PauseOnFailure'), ('option', 'PowerOn')])
         result = editor.build_config()
         self.assertEqual(0.5, result.test_items[1].parameters['SettlingTime'])

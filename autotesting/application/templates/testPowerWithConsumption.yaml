@@ -7,11 +7,13 @@ variables:
   markerFrequency: 0
   maximumOutput: 0
   maximumDrive: 0
-  previousDrive: 0
-  ratedDrive: 0
-  bracketFound: false
   lowerDrive: 0
+  lowerOutput: 0
   upperDrive: 0
+  upperOutput: 0
+  lowerTick: 0
+  upperTick: 0
+  ratedDrive: 0
   ratedOutput: 0
   ratedMarkerFrequency: 0
   scanPowerValid: false
@@ -20,9 +22,11 @@ variables:
   scanMaxDrive: 0
   scanMaxRfOutput: 0
   ratedReached: false
+  ratedPointFound: false
+  ratedOutputAfterSampling: 0
+  ratedOutputDrifted: false
   ratedPowerValid: false
-  ratedPower: 0
-  previousRawOutput: 0
+  ratedTotals: []
   scanPointPower: 0
   scanPointValid: false
 steps:
@@ -71,263 +75,323 @@ steps:
       auto: false
   - action: source_output
     enabled: true
-- action: group
-  label: 循环测量
+- action: set
+  target: ratedCeiling
+  expression: idealValue + RatedOutputTolerance
+- action: for_range
+  title: 循环测量
+  variable: scanIndex
+  start: '0'
+  stop: ceil((SSStopPow - SSStartPow) / SSPowStep - 0.000000001)
+  step: '1'
+  include_stop: false
   body:
-  - action: for_range
-    variable: scanIndex
-    start: '0'
-    stop: floor((SSStopPow - SSStartPow) / SSPowStep + 0.000000001)
-    step: '1'
-    include_stop: false
-    body:
+  - action: set
+    target: sourcePower
+    expression: min(SSStartPow + scanIndex * SSPowStep, SSStopPow)
+  - action: source_power
+    value: sourcePower
+  - action: set
+    target: inputPower
+    expression: sourcePower - SSPathLoss
+  - action: wait
+    seconds: SettlingTime + measurementDelay
+  - action: analyzer_peak
+    target: rawOutput
+    frequency_target: markerFrequency
+    fresh_sweep: true
+  - action: set
+    target: outputPower
+    expression: round(rawOutput, 3)
+  - action: if
+    condition: scanIndex == 0 or outputPower > maximumOutput
+    then:
     - action: set
-      target: sourcePower
-      expression: min(SSStartPow + scanIndex * SSPowStep, SSStopPow)
-    - action: source_power
-      value: sourcePower
+      target: maximumOutput
+      expression: outputPower
     - action: set
-      target: inputPower
-      expression: sourcePower - SSPathLoss
-    - action: wait
-      seconds: SettlingTime + measurementDelay
-    - action: analyzer_peak
-      target: rawOutput
-      frequency_target: markerFrequency
+      target: maximumDrive
+      expression: sourcePower
+    else: []
+  - action: if
+    condition: scanIndex > 0
+    then:
     - action: set
-      target: outputPower
-      expression: round(rawOutput, 3)
+      target: increment
+      expression: round(outputPower - previousOutput, 3)
+    else: []
+  - action: power_sample
+    point: 扫描点功耗
+    channels: ${PowerChannels}
+    count: '1'
+    interval: '0.1'
+    skip_disabled: true
+    totals_target: scanTotals
+  - action: set
+    target: scanPointValid
+    expression: len(scanTotals) > 0
+  - action: if
+    condition: scanPointValid
+    then:
+    - action: set
+      target: scanPointPower
+      expression: last(scanTotals)
     - action: if
-      condition: scanIndex == 0 or outputPower > maximumOutput
+      condition: not scanPowerValid or scanPointPower > scanMaxPower
       then:
       - action: set
-        target: maximumOutput
-        expression: outputPower
+        target: scanMaxPower
+        expression: scanPointPower
       - action: set
-        target: maximumDrive
+        target: scanMaxDrive
         expression: sourcePower
-      else: []
-    - action: if
-      condition: scanIndex > 0 and not bracketFound and previousRawOutput < idealValue and rawOutput >= idealValue
-      then:
       - action: set
-        target: bracketFound
+        target: scanMaxRfOutput
+        expression: rawOutput
+      - action: set
+        target: scanPowerValid
         expression: 'True'
-      - action: set
-        target: lowerDrive
-        expression: previousDrive
+      else: []
+    else:
+    - action: set
+      target: scanPowerComplete
+      expression: 'False'
+  - action: sample
+    expression: outputPower
+    unit: dBm
+    label: Pin {inputPower:.3f} dBm
+    metadata:
+      source_power_dbm: ${sourcePower}
+      input_power_dbm: ${sourcePower - SSPathLoss}
+      output_increment_db:
+        value: ${increment}
+        valid: ${scanIndex > 0}
+      marker_frequency_hz: ${markerFrequency}
+      dc_power_w:
+        value: ${scanPointPower}
+        valid: ${scanPointValid}
+    judge: false
+    parameters: {}
+    index: '-1'
+    labels: ''
+    target: margin
+    display: detail
+    column: ''
+    column_key: measurement
+  - action: if
+    title: 首次达到目标时测额定功耗
+    condition: not ratedReached and rawOutput >= idealValue - 0.000000001
+    then:
+    - action: set
+      target: ratedReached
+      expression: 'True'
+    - action: set
+      target: ratedDrive
+      expression: sourcePower
+    - action: set
+      target: ratedOutput
+      expression: rawOutput
+    - action: set
+      target: ratedMarkerFrequency
+      expression: markerFrequency
+    - action: set
+      target: ratedPointFound
+      expression: rawOutput <= ratedCeiling + 0.000000001
+    - action: if
+      condition: not ratedPointFound and scanIndex > 0
+      then:
       - action: set
         target: upperDrive
         expression: sourcePower
-      else: []
-    - action: if
-      condition: scanIndex > 0
-      then:
       - action: set
-        target: increment
-        expression: round(outputPower - previousOutput, 3)
-      else: []
-    - action: power_sample
-      point: 扫描点功耗
-      channels: ${PowerChannels}
-      count: '1'
-      interval: '0.1'
-      skip_disabled: true
-      totals_target: scanTotals
-    - action: set
-      target: scanPointValid
-      expression: len(scanTotals) > 0
-    - action: if
-      condition: scanPointValid
-      then:
+        target: upperOutput
+        expression: rawOutput
       - action: set
-        target: scanPointPower
-        expression: last(scanTotals)
+        target: lowerTick
+        expression: floor(lowerDrive / RatedDriveResolution + 0.000000001)
+      - action: set
+        target: upperTick
+        expression: ceil(upperDrive / RatedDriveResolution - 0.000000001)
+      else: []
+    - action: repeat
+      count: '100'
+      variable: ratedSearchIndex
+      body:
       - action: if
-        condition: not scanPowerValid or scanPointPower > scanMaxPower
+        condition: ratedPointFound or scanIndex == 0 or upperTick - lowerTick <= 1
+        then:
+        - action: break
+        else: []
+      - action: set
+        target: trialTick
+        expression: floor((lowerTick + upperTick) / 2)
+      - action: if
+        condition: ratedSearchIndex % 2 == 0 and upperOutput - lowerOutput > 0.000000001
         then:
         - action: set
-          target: scanMaxPower
-          expression: scanPointPower
+          target: interpolatedTick
+          expression: ceil((lowerDrive + (idealValue - lowerOutput) * (upperDrive - lowerDrive) / (upperOutput - lowerOutput)) / RatedDriveResolution - 0.000000001)
         - action: set
-          target: scanMaxDrive
-          expression: sourcePower
-        - action: set
-          target: scanMaxRfOutput
-          expression: rawOutput
-        - action: set
-          target: scanPowerValid
-          expression: 'True'
+          target: trialTick
+          expression: max(lowerTick + 1, min(upperTick - 1, interpolatedTick))
         else: []
-      else:
       - action: set
-        target: scanPowerComplete
-        expression: 'False'
-    - action: if
-      condition: abs(rawOutput - idealValue) <= RatedOutputTolerance + 0.000000001
-      then:
-      - action: set
-        target: ratedReached
-        expression: 'True'
-      - action: set
-        target: ratedCandidate
-        expression: not ratedPowerValid or scanPointValid and abs(rawOutput - idealValue) < abs(ratedOutput - idealValue)
+        target: trialDrive
+        expression: round(trialTick * RatedDriveResolution, 12)
+      - action: source_power
+        value: trialDrive
+      - action: wait
+        seconds: SettlingTime + measurementDelay
+      - action: analyzer_peak
+        target: trialOutput
+        frequency_target: trialMarkerFrequency
+        fresh_sweep: true
+        retry_window: '[idealValue - 0.000000001, ratedCeiling + 0.000000001]'
       - action: if
-        condition: ratedCandidate
+        condition: trialOutput >= idealValue - 0.000000001 and trialOutput < ratedOutput
+        then:
+        - action: set
+          target: ratedDrive
+          expression: trialDrive
+        - action: set
+          target: ratedOutput
+          expression: trialOutput
+        - action: set
+          target: ratedMarkerFrequency
+          expression: trialMarkerFrequency
+        else: []
+      - action: if
+        condition: idealValue - 0.000000001 <= trialOutput and trialOutput <= ratedCeiling + 0.000000001
+        then:
+        - action: set
+          target: ratedPointFound
+          expression: 'True'
+        - action: break
+        else: []
+      - action: if
+        condition: trialOutput < idealValue - 0.000000001
+        then:
+        - action: set
+          target: lowerDrive
+          expression: trialDrive
+        - action: set
+          target: lowerOutput
+          expression: trialOutput
+        - action: set
+          target: lowerTick
+          expression: trialTick
+        else:
+        - action: set
+          target: upperDrive
+          expression: trialDrive
+        - action: set
+          target: upperOutput
+          expression: trialOutput
+        - action: set
+          target: upperTick
+          expression: trialTick
+    - action: if
+      title: 复测首次越过额定窗口的粗扫档位
+      condition: not ratedPointFound
+      then:
+      - action: source_power
+        value: sourcePower
+      - action: wait
+        seconds: SettlingTime + measurementDelay
+      - action: analyzer_peak
+        target: upperRecheckOutput
+        frequency_target: upperRecheckFrequency
+        fresh_sweep: true
+        retry_window: '[idealValue - 0.000000001, ratedCeiling + 0.000000001]'
+      - action: if
+        condition: upperRecheckOutput >= idealValue - 0.000000001 and upperRecheckOutput < ratedOutput
         then:
         - action: set
           target: ratedDrive
           expression: sourcePower
         - action: set
           target: ratedOutput
-          expression: rawOutput
+          expression: upperRecheckOutput
         - action: set
           target: ratedMarkerFrequency
-          expression: markerFrequency
-        else: []
-      - action: if
-        condition: ratedCandidate and scanPointValid
-        then:
+          expression: upperRecheckFrequency
         - action: set
-          target: ratedPower
-          expression: scanPointPower
-        - action: set
-          target: ratedPowerValid
-          expression: 'True'
+          target: ratedPointFound
+          expression: upperRecheckOutput <= ratedCeiling + 0.000000001
         else: []
       else: []
-    - action: sample
-      expression: outputPower
-      unit: dBm
-      label: Pin {inputPower:.3f} dBm
-      metadata:
-        source_power_dbm: ${sourcePower}
-        input_power_dbm: ${sourcePower - SSPathLoss}
-        output_increment_db:
-          value: ${increment}
-          valid: ${scanIndex > 0}
-        marker_frequency_hz: ${markerFrequency}
-        dc_power_w:
-          value: ${scanPointPower}
-          valid: ${scanPointValid}
-      judge: false
-      parameters: {}
-      index: '-1'
-      labels: ''
-      target: margin
-      display: detail
-      column: ''
-      column_key: measurement
     - action: if
-      condition: scanIndex > 0 and increment <= SaturationDeltaDb
+      condition: ratedPointFound
       then:
+      - action: power_sample
+        point: 额定功耗
+        channels: ${PowerChannels}
+        count: RatedPowerSampleCount
+        interval: RatedPowerSampleInterval
+        skip_disabled: true
+        totals_target: ratedTotals
       - action: set
-        target: saturated
-        expression: 'True'
-      - action: break
+        target: ratedPowerValid
+        expression: len(ratedTotals) == RatedPowerSampleCount
+      - action: set
+        target: verifyReadings
+        expression: '[]'
+      - action: repeat
+        count: '3'
+        variable: ratedVerifyReadingIndex
+        body:
+        - action: analyzer_peak
+          target: verifyReading
+          frequency_target: verifyFrequency
+          fresh_sweep: true
+        - action: append
+          target: verifyReadings
+          expression: verifyReading
+      - action: set
+        target: ratedOutputAfterSampling
+        expression: median(verifyReadings)
+      - action: set
+        target: ratedOutputDrifted
+        expression: ratedOutputAfterSampling < idealValue - 0.000000001 or ratedOutputAfterSampling > ratedCeiling + 0.000000001
       else: []
-    - action: set
-      target: previousOutput
-      expression: outputPower
-    - action: set
-      target: previousRawOutput
-      expression: rawOutput
-    - action: set
-      target: previousDrive
-      expression: sourcePower
-- title: 确认额定输出并采样
-  action: if
-  condition: not ratedPowerValid and (ratedReached or bracketFound)
-  then:
-  - action: set
-    target: trialDrive
-    expression: ratedDrive
+    else: []
   - action: if
     condition: not ratedReached
     then:
     - action: set
-      target: trialDrive
-      expression: (lowerDrive + upperDrive) / 2
+      target: lowerDrive
+      expression: sourcePower
+    - action: set
+      target: lowerOutput
+      expression: rawOutput
     else: []
-  - action: repeat
-    count: '10'
-    variable: ratedSearchIndex
-    body:
-    - action: source_power
-      value: trialDrive
-    - action: wait
-      seconds: SettlingTime + measurementDelay
-    - action: analyzer_peak
-      target: trialOutput
-      frequency_target: trialMarkerFrequency
-    - action: if
-      condition: abs(trialOutput - idealValue) <= RatedOutputTolerance + 0.000000001
-      then:
-      - action: set
-        target: ratedReached
-        expression: 'True'
-      - action: set
-        target: ratedDrive
-        expression: trialDrive
-      - action: set
-        target: ratedOutput
-        expression: trialOutput
-      - action: set
-        target: ratedMarkerFrequency
-        expression: trialMarkerFrequency
-      - action: power_sample
-        point: 额定功耗
-        channels: ${PowerChannels}
-        count: '1'
-        interval: '0.1'
-        skip_disabled: true
-        totals_target: ratedTotals
-      - action: if
-        condition: len(ratedTotals) > 0
-        then:
-        - action: set
-          target: ratedPower
-          expression: last(ratedTotals)
-        - action: set
-          target: ratedPowerValid
-          expression: 'True'
-        - action: break
-        else: []
-      else:
-      - action: if
-        condition: bracketFound and lowerDrive <= trialDrive and trialDrive <= upperDrive and trialOutput < idealValue
-        then:
-        - action: set
-          target: lowerDrive
-          expression: trialDrive
-        else: []
-      - action: if
-        condition: bracketFound and lowerDrive <= trialDrive and trialDrive <= upperDrive and trialOutput >= idealValue
-        then:
-        - action: set
-          target: upperDrive
-          expression: trialDrive
-        else: []
-      - action: if
-        condition: bracketFound
-        then:
-        - action: set
-          target: trialDrive
-          expression: (lowerDrive + upperDrive) / 2
-        else: []
-  else: []
+  - action: if
+    condition: scanIndex > 0 and increment <= SaturationDeltaDb
+    then:
+    - action: set
+      target: saturated
+      expression: 'True'
+    - action: break
+    else: []
+  - action: set
+    target: previousOutput
+    expression: outputPower
 - action: if
   condition: ratedPowerValid
   then:
   - action: sample
-    expression: ratedPower
+    expression: mean(ratedTotals)
     unit: W
     label: '{item_name} · 额定功耗'
     metadata:
       source_power_dbm: ${ratedDrive}
       input_power_dbm: ${ratedDrive - SSPathLoss}
       output_power_dbm: ${ratedOutput}
+      output_deviation_db: ${ratedOutput - idealValue}
       marker_frequency_hz: ${ratedMarkerFrequency}
+      sample_count: ${len(ratedTotals)}
+      output_after_sampling_dbm: ${ratedOutputAfterSampling}
+      output_drifted: ${ratedOutputDrifted}
     judge: false
     parameters: {}
     index: '-1'
@@ -336,19 +400,6 @@ steps:
     display: column
     column: ''
     column_key: rated_power
-  - action: if
-    condition: ratedPower > scanMaxPower
-    then:
-    - action: set
-      target: scanMaxPower
-      expression: ratedPower
-    - action: set
-      target: scanMaxDrive
-      expression: ratedDrive
-    - action: set
-      target: scanMaxRfOutput
-      expression: ratedOutput
-    else: []
   else: []
 - action: if
   condition: scanPowerValid and scanPowerComplete
@@ -391,23 +442,36 @@ steps:
       value: ${ratedOutput}
       valid: ${ratedReached}
     rated_target_dbm: ${idealValue}
+    rated_drive_dbm:
+      value: ${ratedDrive}
+      valid: ${ratedReached}
+    rated_output_deviation_db:
+      value: ${ratedOutput - idealValue}
+      valid: ${ratedReached}
+    rated_output_tolerance_db: ${RatedOutputTolerance}
+    rated_drive_resolution_db: ${RatedDriveResolution}
+    rated_point_confirmed: ${ratedPointFound}
+    rated_output_after_sampling_dbm:
+      value: ${ratedOutputAfterSampling}
+      valid: ${ratedPointFound}
+    rated_output_drifted: ${ratedOutputDrifted}
     power_channels: ${PowerChannels}
     rated_target_reached: ${ratedReached}
     scan_power_complete: ${scanPowerComplete}
     missing_result_columns:
       rated_power:
-      - when: ${not ratedReached and maximumOutput < idealValue}
+      - when: ${not ratedReached}
         display: 未达目标
         unit: W
-        message: 实测 RF 输出未达到额定目标。
-      - when: ${not ratedReached and maximumOutput >= idealValue}
-        display: 额定点未确认
+        message: 主扫描中的实测 RF 输出未达到额定目标。
+      - when: ${ratedReached and not ratedPointFound}
+        display: 超出允差
         unit: W
-        message: 实测 RF 输出已达到或越过目标，但未在额定容差内取得采样点。
-      - when: ${ratedReached}
+        message: 首次跨过额定目标时，粗扫及区间内细调均未测到允差窗口内的输出。
+      - when: ${ratedPointFound and not ratedPowerValid}
         display: 采样失败
         unit: W
-        message: 已达到额定目标，但未取得所选通道的完整功耗读数。
+        message: 额定工况下未取得配置轮数的完整通道功耗。
       scan_max_power:
       - when: ${not scanPowerComplete}
         display: 采样不完整
@@ -479,11 +543,23 @@ inputs:
   default: -10
   unit: dBm
 - name: SSPowStep
-  label: 功率步进
+  label: 粗扫驱动步进
   type: number
-  default: 0.5
+  default: 1
   unit: dB
   minimum: 1.0e-12
+- name: RatedDriveResolution
+  label: 信号源细调步进
+  type: number
+  default: 0.1
+  unit: dB
+  minimum: 0.000001
+- name: RatedOutputTolerance
+  label: 额定输出正向允差
+  type: number
+  default: 0.1
+  unit: dB
+  minimum: 0
 - name: SSPathLoss
   label: 输入路径损耗
   type: number
@@ -533,12 +609,20 @@ inputs:
   - 1
   unit: ''
   control: channels
-- name: RatedOutputTolerance
-  label: 额定输出允许偏差
+- name: RatedPowerSampleCount
+  label: 额定功耗采样次数
+  type: integer
+  default: 3
+  unit: ''
+  minimum: 1
+  maximum: 100
+- name: RatedPowerSampleInterval
+  label: 额定功耗采样间隔
   type: number
   default: 0.1
-  unit: dB
+  unit: s
   minimum: 0
+  maximum: 60
 - name: MaxPowerLimitMode
   label: 最大功耗判定方向
   type: text
@@ -575,6 +659,6 @@ cleanup:
 checks:
 - condition: SSStopPow >= SSStartPow
   message: 终止功率不能小于起始功率
-- condition: floor((SSStopPow - SSStartPow) / SSPowStep + 0.000000001) + 1 <= 1001
+- condition: ceil((SSStopPow - SSStartPow) / SSPowStep - 0.000000001) + 1 <= 1001
   message: 扫描点数不能超过 1001
 schema_version: 3

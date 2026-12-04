@@ -109,6 +109,10 @@ class InstrumentConnectionServiceTest(unittest.TestCase):
             def set_modulation_output(self, enabled):
                 self.outputs.append(("modulation", enabled))
 
+            def close(self):
+                output_states_when_closing.append(list(power.outputs))
+                super().close()
+
         class PowerSession(FakeSession):
             CHANNEL_LIMITS = {1: (30, 3), 2: (30, 3)}
 
@@ -121,10 +125,12 @@ class InstrumentConnectionServiceTest(unittest.TestCase):
 
         source = SignalSession("source")
         power = PowerSession("power")
+        output_states_when_closing = []
         self.service._sessions.update(signal_source=source, power_supply=power)
         self.assertEqual([], self.service.shutdown())
         self.assertEqual([False, ("modulation", False)], source.outputs)
         self.assertEqual([(1, False), (2, False)], power.outputs)
+        self.assertEqual([power.outputs], output_states_when_closing)
         self.assertTrue(source.closed)
         self.assertTrue(power.closed)
 

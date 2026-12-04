@@ -13,6 +13,25 @@ RESULT_UNIT_ROLE = int(Qt.ItemDataRole.UserRole) + 2
 RESULT_STATUS_ROLE = int(Qt.ItemDataRole.UserRole) + 3
 
 
+def result_cell_value(cell):
+    """读取结果原始精度，并兼容手工修改的数字和旧结果。"""
+    if cell is None:
+        return None
+    try:
+        text = cell.text().strip()
+        stored = cell.data(RESULT_VALUE_ROLE)
+        numeric = float(stored) if stored is not None and text == format(float(stored), ".6g") else float(text)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    if not math.isfinite(numeric):
+        return None
+    unit = cell.data(RESULT_UNIT_ROLE)
+    if unit is None:
+        unit = next((line.split("：", 1)[1] for line in cell.toolTip().splitlines()
+                     if line.startswith("单位：")), "")
+    return CurveValue(numeric, str(unit).strip())
+
+
 def capture_result_curves(table):
     selected = {(index.row(), index.column()) for index in table.selectedIndexes()
                 if not table.isColumnHidden(index.column()) and not table.isRowHidden(index.row())}
@@ -30,20 +49,7 @@ def capture_result_curves(table):
         for column in columns:
             value = None
             if (row, column) in selected:
-                cell = table.item(row, column)
-                if cell is not None:
-                    try:
-                        text = cell.text().strip()
-                        stored = cell.data(RESULT_VALUE_ROLE)
-                        numeric = float(stored) if stored is not None and text == format(float(stored), ".6g") else float(text)
-                        if math.isfinite(numeric):
-                            unit = cell.data(RESULT_UNIT_ROLE)
-                            if unit is None:
-                                unit = next((line.split("：", 1)[1] for line in cell.toolTip().splitlines()
-                                             if line.startswith("单位：")), "")
-                            value = CurveValue(numeric, str(unit).strip())
-                    except (ValueError, TypeError, OverflowError):
-                        pass
+                value = result_cell_value(table.item(row, column))
                 if value is None:
                     skipped += 1
             values.append(value)

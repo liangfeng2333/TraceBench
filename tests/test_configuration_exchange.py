@@ -25,6 +25,7 @@ from autotesting.infrastructure.yaml_method_repository import TestMethodLibrary
 from autotesting.presentation.windows.config_editor_window import ConfigEditorDialog
 from autotesting.presentation.windows.main_window import MainWindow
 from autotesting.presentation.windows.method_library_window import MethodLibraryDialog
+from autotesting.presentation.windows.project_library_window import ProjectLibraryDialog
 from tests.qt_helpers import wait_until
 from tests.test_workflow_test_step import action, flow, item
 
@@ -296,30 +297,53 @@ class ExchangeWindowTest(ExchangeTestCase):
     def test_main_menu_and_startup_use_managed_library_without_source_file(self):
         settings = AppSettingsRepository(self.root / "settings.json")
         window = self.window(settings)
-        self.assertFalse(window.ui.actionExportConfig.isEnabled())
+        menu_actions = {action.objectName() for action in window.ui.menu.actions()}
+        self.assertTrue(menu_actions.isdisjoint({"actiondaoru", "actionExportConfig", "actionExportAllConfigs"}))
         self.assertTrue(window.ui.actionManageMethods.isEnabled())
         managers = []
         with patch.object(MethodLibraryDialog, "exec", lambda dialog: managers.append(dialog) or 0):
             window.ui.actionManageMethods.trigger()
         self.assertEqual(1, len(managers))
-        source = self.source("source.yaml", [self.project("甲"), self.project("乙")])
-        window.import_project_file(source)
-        window._select_imported_config(1)
-        with patch.object(QFileDialog, "getSaveFileName", return_value=(str(self.root / "current.yaml"), "")):
-            window.ui.actionExportConfig.trigger()
-        self.assertEqual("乙", self.repository.load(self.root / "current.yaml").project.name)
-        with patch.object(QFileDialog, "getSaveFileName", return_value=(str(self.root / "all.yaml"), "")):
-            window.ui.actionExportAllConfigs.trigger()
-        self.assertEqual(2, len(self.repository.load_all(self.root / "all.yaml")))
+        source = self.source("source.yaml", [self.project("甲"), self.project("乙"), self.project("丙")])
+        completed = []
+
+        def exercise_project_manager(dialog):
+            self.assertTrue(dialog.import_button.isEnabled())
+            self.assertFalse(dialog.export_button.isEnabled())
+            self.assertFalse(dialog.export_all_button.isEnabled())
+            with patch.object(QFileDialog, "getOpenFileName", return_value=(str(source), "")):
+                dialog.import_button.click()
+            self.assertEqual(3, dialog.project_list.count())
+            self.assertIn(str(window.project_config_path), dialog.path_label.text())
+            self.assertIn("新增 3", dialog.feedback_label.text())
+            window._select_imported_config(1)
+            dialog.project_list.item(2).setSelected(True)
+            with patch.object(QFileDialog, "getSaveFileName", return_value=(str(self.root / "selected"), "")):
+                dialog.export_button.click()
+            selected = self.repository.load_all(self.root / "selected.yaml")
+            self.assertEqual(["甲", "丙"], [config.project.name for config in selected])
+            self.assertEqual("乙", window.config_service.config.project.name)
+            dialog.project_list.clearSelection()
+            self.assertFalse(dialog.export_button.isEnabled())
+            self.assertFalse(dialog.delete_button.isEnabled())
+            with patch.object(QFileDialog, "getSaveFileName", return_value=(str(self.root / "all.yaml"), "")):
+                dialog.export_all_button.click()
+            self.assertEqual(3, len(self.repository.load_all(self.root / "all.yaml")))
+            completed.append(dialog)
+            return 0
+
+        with patch.object(ProjectLibraryDialog, "exec", exercise_project_manager):
+            window.ui.actionManageProjects.trigger()
+        self.assertEqual(1, len(completed))
         source.unlink()
         restored = self.window(settings)
-        self.assertEqual(("甲", "乙"), restored.config_service.project_names)
+        self.assertEqual(("甲", "乙", "丙"), restored.config_service.project_names)
         self.assertEqual("乙", restored.config_service.config.project.name)
         self.assertEqual(restored.project_config_path, restored.config_service.current_path)
         window._execution_active = True
         window._set_execution_controls_enabled(False)
         self.assertFalse(window.ui.actionManageMethods.isEnabled())
-        self.assertFalse(window.ui.actionExportConfig.isEnabled())
+        self.assertFalse(window.ui.actionManageProjects.isEnabled())
         window._execution_active = False
         window._set_execution_controls_enabled(True)
 

@@ -137,6 +137,32 @@ class WorkflowTest(unittest.TestCase):
         self.provider.power_supply.return_value.set_voltage.assert_called_once_with(2, 12)
         self.assertEqual("A", result.measurements[0].unit)
 
+    def test_power_mode_and_limit_work_with_ser_and_tracking_workflow_sampling(self):
+        supply = self.provider.power_supply.return_value
+        supply.measure_voltage.return_value = 28.0
+        supply.measure_power.side_effect = lambda channel: {5: 14.0, 6: 12.0}[channel]
+        workflow = flow([
+            action("power_mode", mode="series"),
+            action("power_voltage", channel=5, value="28"),
+            action("power_current", channel=5, value="0.75"),
+            action("power_output", channel=5),
+            action("power_measure", channel=5, measurement="voltage", target="series_voltage"),
+            action("power_sample", channels=[5], point="串联", count="1", skip_disabled=False),
+            action("power_output", channel=5, enabled=False),
+            action("power_mode", mode="track"),
+            action("power_measure", channel=6, measurement="power", target="tracked_watts"),
+            action("output", expression="tracked_watts", unit="W"),
+        ])
+        result = self.step.execute(item(workflow), self.context)
+        self.assertEqual(12.0, result.value)
+        self.assertEqual(28.0, result.metadata["workflow_variables"]["series_voltage"])
+        self.assertEqual({"5": 14.0}, result.metadata["power_point_samples"]["串联"][0]["channels"])
+        self.assertEqual([("series",), ("track",)], [call.args for call in supply.set_power_mode.call_args_list])
+        supply.set_current.assert_called_once_with(5, 0.75)
+        workflow["steps"][-2]["measurement"] = "voltage"
+        with self.assertRaisesRegex(ConfigurationError, "总功耗"):
+            validate_workflow(workflow)
+
     def test_power_control_fault_is_warning_but_missing_measurement_is_error(self):
         self.provider.power_supply.side_effect = RuntimeError("未连接")
         workflow = flow([action("power_output"), action("output", expression="1")])

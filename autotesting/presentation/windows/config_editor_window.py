@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QComboBox,
     QCheckBox,
-    QHBoxLayout,
     QHeaderView,
     QInputDialog,
     QLabel,
@@ -20,7 +19,6 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QTableWidgetItem,
-    QVBoxLayout,
     QWidget,
 )
 
@@ -28,19 +26,19 @@ from autotesting.application.rf_test_steps import POWER_STATISTICS
 from autotesting.application.workflow_schema import empty_workflow
 from autotesting.application.workflow_inputs import input_specs, parse_input_form, resolve_inputs, parse_input_text
 from autotesting.presentation.windows.batch_parameters_window import BatchParametersDialog
-from autotesting.presentation.windows.power_control_widget import PowerControlWidget
+from autotesting.presentation.windows.power_settings_window import PowerSettingsDialog, parse_power_control
 from autotesting.presentation.windows.workflow_editor_window import WorkflowEditorDialog
 from autotesting.presentation.theme import set_role
 from autotesting.presentation.windows.feedback_widgets import DraftIndicator, EmptyState
 from autotesting.presentation.windows.method_library_window import MethodLibraryDialog
-from autotesting.presentation.windows.workflow_inputs_widget import WorkflowInputsWidget
+from autotesting.presentation.windows.workflow_inputs_widget import ChannelsInput, WorkflowInputsWidget
 from autotesting.presentation.windows.combo_wheel_guard import ComboWheelGuard, ScrollSafeComboBox
 from autotesting.presentation.windows.list_edit_actions import ListEditActions, ListUndoHistory
 from autotesting.application.workflow_editing import remap_item_references
 from autotesting.application.workflow_modules import MODULES
 from autotesting.domain.models import (
     ConfigurationError, PowerControl, ProjectConfig, ProjectInfo, TestItem,
-    BUTTON_TEST_IDS, SERIAL_COMMAND_KEYS, parse_serial_commands,
+    BUTTON_TEST_IDS, POWER_SETTING_KEYS, SERIAL_COMMAND_KEYS, parse_serial_commands,
 )
 from autotesting.presentation.generated.config_editor_ui import Ui_ConfigEditorDialog
 from autotesting.infrastructure.yaml_method_repository import TestMethodLibrary
@@ -97,7 +95,7 @@ LIMIT_MODES = (
     ("目标之外", "outside"),
 )
 
-ITEM_OPTION_KEYS = {"DefaultSelected", "PauseOnFailure", "PowerOn", "PowerOff"}
+ITEM_OPTION_KEYS = {"DefaultSelected", "PauseOnFailure", *POWER_SETTING_KEYS}
 STRUCTURED_PARAMETER_KEYS = {"Workflow", "WorkflowInputs", "WorkflowMethod"}
 
 STEP_LABELS = {
@@ -126,24 +124,15 @@ NEW_ITEM_PARAMETERS = {
 }
 
 
-class PowerChannelSelector(QWidget):
+class PowerChannelSelector(ChannelsInput):
     """直接勾选一个或多个统计通道。"""
 
     def __init__(self, channels, parent=None) -> None:
-        super().__init__(parent)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(4, 0, 4, 0)
-        self.checkboxes = []
-        for channel in (1, 2, 3):
-            checkbox = QCheckBox(f"CH{channel}", self)
-            checkbox.setObjectName(f"powerChannel{channel}CheckBox")
-            checkbox.setChecked(channel in channels)
-            layout.addWidget(checkbox)
-            self.checkboxes.append(checkbox)
-        layout.addStretch()
+        super().__init__(channels, parent)
+        self.layout().setContentsMargins(4, 0, 4, 0)
 
     def selected_channels(self) -> List[int]:
-        return [channel for channel, checkbox in enumerate(self.checkboxes, start=1) if checkbox.isChecked()]
+        return self.value()
 
 
 class ConfigEditorDialog(QDialog):
@@ -192,14 +181,9 @@ class ConfigEditorDialog(QDialog):
             self.ui.stepControlsLayout.indexOf(self.ui.editWorkflowButton), self.manage_methods_button)
         self._method_entries = {}
         self._forms: Dict[str, Dict[str, object]] = {}
-        self.power_controls = {}
-        for prefix in ("powerOn", "powerOff"):
-            host = getattr(self.ui, f"{prefix}ChannelsHost")
-            layout = QVBoxLayout(host)
-            layout.setContentsMargins(0, 0, 0, 0)
-            control = PowerControlWidget(host, configure=prefix == "powerOn")
-            layout.addWidget(control)
-            self.power_controls[prefix] = control
+        self.power_settings = PowerSettingsDialog(self)
+        self.ui.powerConfigButton.clicked.connect(self._edit_power_settings)
+        self.ui.powerConfigCheckBox.toggled.connect(self._set_power_config_enabled)
         self.ui.pathLabel.setText("配置文件：" + str(source_path).replace("\\", "/").rsplit("/", 1)[-1])
         self.ui.pathLabel.setToolTip(str(source_path))
         self.ui.projectNameEdit.setText(config.project.name)
@@ -233,6 +217,7 @@ class ConfigEditorDialog(QDialog):
                 "pause_on_failure": item.pause_on_failure,
                 "PowerOn": item.power_on.to_mapping(),
                 "PowerOff": item.power_off.to_mapping(),
+                "PowerConfigEnabled": item.parameters.get("PowerConfigEnabled"),
                 "explicit_option_keys": ITEM_OPTION_KEYS.intersection(item.parameters),
                 "params": [
                     (key, self._format_value(key, value))
@@ -241,6 +226,7 @@ class ConfigEditorDialog(QDialog):
                 ],
             }
             self._insert_list_item(item.item_id)
+        self._original_forms = deepcopy(self._forms)
         self.ui.itemList.currentItemChanged.connect(self._selection_changed)
         self.ui.itemNameEdit.textChanged.connect(self._update_current_label)
         self.ui.stepCombo.currentIndexChanged.connect(self._step_changed)
@@ -310,6 +296,32 @@ class ConfigEditorDialog(QDialog):
                 self._capture_form(previous_id)
         self._show_form(str(current.data(Qt.ItemDataRole.UserRole)) if current else None)
 
+    def _set_power_config_enabled(self, enabled):
+        if self._loading:
+            return
+        item_id = self._selected_id()
+        if item_id is not None:
+            self._forms[item_id]["PowerConfigEnabled"] = enabled
+            if hasattr(self, "draft_indicator"):
+                self.draft_indicator.mark()
+
+    def _edit_power_settings(self):
+        item_id = self._selected_id()
+        if item_id is None:
+            return
+        original = self.power_settings.raw_controls()
+        if self.power_settings.exec() == QDialog.DialogCode.Accepted:
+            current = self.power_settings.raw_controls()
+            if current != original:
+                self._forms[item_id].update(current)
+                if self._forms[item_id]["PowerConfigEnabled"] is None:
+                    self._loading = True
+                    self.ui.powerConfigCheckBox.setChecked(current["PowerOn"]["Enabled"] or current["PowerOff"]["Enabled"])
+                    self._loading = False
+                self.draft_indicator.mark()
+        else:
+            self.power_settings.set_controls(item_id, original["PowerOn"], original["PowerOff"])
+
     def _capture_form(self, item_id: str) -> None:
         form = self._forms[item_id]
         form["name"] = self.ui.itemNameEdit.text()
@@ -317,9 +329,7 @@ class ConfigEditorDialog(QDialog):
         form["step"] = "testWorkflowSteps" if selected in self._method_entries else selected
         form["default_selected"] = self.ui.defaultSelectedCheckBox.isChecked()
         form["pause_on_failure"] = self.ui.pauseOnFailureCheckBox.isChecked()
-        for key, prefix in (("PowerOn", "powerOn"), ("PowerOff", "powerOff")):
-            form[key] = self.power_controls[prefix].raw_control(
-                getattr(self.ui, f"{prefix}CheckBox").isChecked())
+        form.update(self.power_settings.raw_controls())
         form["params"] = [
             (
                 str(self.ui.parameterTable.item(row, 0).data(Qt.ItemDataRole.UserRole)),
@@ -348,10 +358,11 @@ class ConfigEditorDialog(QDialog):
         self.ui.pauseOnFailureCheckBox.setChecked(bool(form["pause_on_failure"]) if form else True)
         self.ui.defaultSelectedCheckBox.setEnabled(item_id not in BUTTON_TEST_IDS)
         self.ui.pauseOnFailureCheckBox.setEnabled(item_id not in BUTTON_TEST_IDS)
-        for key, prefix in (("PowerOn", "powerOn"), ("PowerOff", "powerOff")):
-            control = form[key] if form else PowerControl().to_mapping()
-            getattr(self.ui, f"{prefix}CheckBox").setChecked(control["Enabled"])
-            self.power_controls[prefix].set_control(control)
+        on, off = ((form["PowerOn"], form["PowerOff"]) if form else
+                   (PowerControl().to_mapping(), PowerControl().to_mapping()))
+        self.power_settings.set_controls(item_id or "", on, off)
+        power_enabled = form.get("PowerConfigEnabled") if form else None
+        self.ui.powerConfigCheckBox.setChecked((on["Enabled"] or off["Enabled"]) if power_enabled is None else power_enabled)
         if form:
             step = str(form["step"])
             reference = next((self._parse_value(key, value) for key, value in form["params"] if key == "WorkflowMethod"), None)
@@ -447,7 +458,7 @@ class ConfigEditorDialog(QDialog):
                 elif kind == 'option':
                     field = {'DefaultSelected': 'default_selected', 'PauseOnFailure': 'pause_on_failure'}.get(key, key)
                     if key in {'PowerOn', 'PowerOff'}:
-                        value = self._parse_power_control(value, item_id, key).to_mapping()
+                        value = parse_power_control(value, item_id, key).to_mapping()
                     target[field] = value
                     target['explicit_option_keys'].add(key)
                 else:
@@ -676,9 +687,7 @@ class ConfigEditorDialog(QDialog):
             for entry in latest.values():
                 key = self._method_key(entry)
                 self._method_entries[key] = entry
-                collides = sum(other["name"] == entry["name"] for other in latest.values()) > 1
-                suffix = f" [{entry['id'][:8]}]" if collides else ""
-                self.ui.stepCombo.addItem(f"{entry['name']}{suffix} · v{entry['version']}（方法库）", key)
+                self.ui.stepCombo.addItem(f"{entry['name']} · v{entry['version']}（方法库）", key)
             # 旧版本、已清理或已删除的方法仍能通过项目快照使用。
             for form in self._forms.values():
                 params = dict(form["params"])
@@ -829,6 +838,7 @@ class ConfigEditorDialog(QDialog):
             "pause_on_failure": True,
             "PowerOn": PowerControl().to_mapping(),
             "PowerOff": PowerControl().to_mapping(),
+            "PowerConfigEnabled": None,
             "explicit_option_keys": set(),
             "params": [(key, "") for key in NEW_ITEM_PARAMETERS.get(step, ())],
         }
@@ -1073,10 +1083,7 @@ class ConfigEditorDialog(QDialog):
             ):
                 if not selected or key in form["explicit_option_keys"]:
                     parameters[key] = selected
-            for key in ("PowerOn", "PowerOff"):
-                parsed = self._parse_power_control(form[key], item_id, key)
-                if parsed != PowerControl() or key in form["explicit_option_keys"]:
-                    parameters[key] = parsed.to_mapping()
+            parameters.update(self._power_parameters(item_id, form))
             items.append(TestItem(item_id, parameters))
         # 旧配置允许 CalcItem 使用显示名称。名称改动后将对应引用改为稳定的 ID。
         original_ids = {item.item_id for item in self._original.test_items}
@@ -1104,23 +1111,59 @@ class ConfigEditorDialog(QDialog):
         return ProjectConfig(project, items, deepcopy(self._original.extra))
 
     @staticmethod
-    def _parse_power_control(raw, item_id, key):
-        control = deepcopy(raw)
-        for entry in control.get("Channels", [control]):
-            for field, label in (("Voltage", "电压"), ("Current", "限流")):
-                value = entry.get(field, 0.0 if field == "Voltage" else None)
-                if field == "Current" and (value is None or isinstance(value, str) and not value.strip()):
-                    entry.pop(field, None)
-                    continue
-                try:
-                    entry[field] = float(value)
-                except (TypeError, ValueError) as exc:
-                    raise ConfigurationError(f"测试项 {item_id} 的 {key} CH{entry.get('Channel', 1)} {label}必须为数值") from exc
-        return PowerControl.from_mapping(control)
+    def _power_parameters(item_id, form):
+        result = {}
+        if form["PowerConfigEnabled"] is not None:
+            result["PowerConfigEnabled"] = form["PowerConfigEnabled"]
+        for key in ("PowerOn", "PowerOff"):
+            control = parse_power_control(form[key], item_id, key)
+            if control != PowerControl() or key in form["explicit_option_keys"]:
+                result[key] = control.to_mapping()
+        return result
+
+    @staticmethod
+    def _non_power_form(form):
+        return {**{key: value for key, value in form.items() if key not in POWER_SETTING_KEYS},
+                "explicit_option_keys": form["explicit_option_keys"].difference(POWER_SETTING_KEYS)}
+
+    def _build_power_edit(self):
+        """Use the loaded test methods directly when only the power controls changed."""
+        current = self._selected_id()
+        if current is not None:
+            self._capture_form(current)
+        project = self._original.project
+        order = [str(self.ui.itemList.item(row).data(Qt.ItemDataRole.UserRole))
+                 for row in range(self.ui.itemList.count())]
+        if (self.ui.projectNameEdit.text().strip() != project.name
+                or self.ui.versionEdit.text().strip() != project.version
+                or self.ui.descriptionEdit.text() != project.description
+                or order != list(self._original_forms)
+                or any(self._non_power_form(self._forms[item_id]) != self._non_power_form(self._original_forms[item_id])
+                       for item_id in order)):
+            return None
+        items = []
+        for item in self._original.test_items:
+            form = self._forms[item.item_id]
+            original = self._original_forms[item.item_id]
+            if form == original:
+                items.append(item)
+                continue
+            power = self._power_parameters(item.item_id, form)
+            before = self._power_parameters(item.item_id, original)
+            parameters = dict(item.parameters)
+            for key in POWER_SETTING_KEYS:
+                if power.get(key) != before.get(key):
+                    if key in power:
+                        parameters[key] = power[key]
+                    else:
+                        parameters.pop(key, None)
+            items.append(TestItem(item.item_id, parameters) if parameters != item.parameters else item)
+        return ProjectConfig(project, items, self._original.extra)
 
     def save(self) -> None:
         try:
-            self._on_save(self.build_config())
+            power_edit = self._build_power_edit()
+            self._on_save(power_edit if power_edit is not None else self.build_config())
         except Exception as exc:
             self.validation_feedback.setText("配置未保存：" + str(exc))
             self.validation_feedback.show()

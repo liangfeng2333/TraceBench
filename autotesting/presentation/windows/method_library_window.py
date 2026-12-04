@@ -24,7 +24,7 @@ class MethodLibraryDialog(QDialog):
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(10)
         description = QLabel("这里管理可复用的自定义方法，导入和删除立即生效。导出包含方法的全部版本。\n"
-                             "项目配置在主窗口导入导出；已有项目保留流程快照，不随方法库变化。")
+                             "项目配置可在“管理项目配置”中导入导出；已有项目保留各自的流程快照。")
         description.setWordWrap(True)
         set_role(description, "hint")
         layout.addWidget(description)
@@ -72,11 +72,8 @@ class MethodLibraryDialog(QDialog):
         self.delete_button.setEnabled(False)
         for method_id, versions in groups.items():
             latest = max(versions, key=lambda entry: entry["version"])
-            duplicate_name = sum(any(entry["name"] == latest["name"] for entry in group)
-                                 for group in groups.values()) > 1
-            suffix = f" [{method_id[:8]}]" if duplicate_name else ""
             item = QListWidgetItem(
-                f"{latest['name']}{suffix} · v{latest['version']}（共 {len(versions)} 个版本）")
+                f"{latest['name']} · v{latest['version']}（共 {len(versions)} 个版本）")
             item.setData(Qt.ItemDataRole.UserRole, (method_id, latest["name"], len(versions)))
             self.method_list.addItem(item)
         if self.method_list.count():

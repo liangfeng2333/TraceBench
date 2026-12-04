@@ -5,7 +5,7 @@ from copy import deepcopy
 import yaml
 
 from autotesting.application.workflow_expressions import checked_value, numeric, variable_name
-from autotesting.domain.models import ConfigurationError
+from autotesting.domain.models import ConfigurationError, validate_power_sample_channels
 
 
 INPUT_TYPES = (("数值", "number"), ("整数", "integer"), ("布尔值", "boolean"), ("数值列表", "list"),
@@ -76,8 +76,11 @@ def validate_input_value(spec, value):
             raise ConfigurationError(f"输入参数 {name} 不能大于 {spec['maximum']}")
     if "choices" in spec and not any(isinstance(choice, dict) and choice.get("value") == value for choice in spec["choices"]):
         raise ConfigurationError(f"输入参数 {name} 必须使用列表中的可选值")
-    if spec.get("control") == "channels" and (not isinstance(value, list) or not value or any(type(v) is not int or v not in (1, 2, 3) for v in value)):
-        raise ConfigurationError(f"输入参数 {name} 至少选择一个 1～3 通道")
+    if spec.get("control") == "channels":
+        try:
+            validate_power_sample_channels(value)
+        except ConfigurationError as exc:
+            raise ConfigurationError(f"输入参数 {name}：{exc}") from exc
     return deepcopy(value)
 
 
@@ -122,8 +125,8 @@ def input_specs(workflow):
             raise ConfigurationError("高级参数标志必须为布尔值")
         if spec.get("control", "") not in {"", "channels", "table"}:
             raise ConfigurationError("未知参数控件")
-        if spec.get("control") == "channels" and (spec["type"] != "list" or any(type(v) is not int or v not in (1, 2, 3) for v in spec["default"])):
-            raise ConfigurationError("电源通道控件必须使用 1～3 的数值列表")
+        if spec.get("control") == "channels" and spec["type"] != "list":
+            raise ConfigurationError("功耗采样通道控件必须使用数值列表")
     return definitions
 
 

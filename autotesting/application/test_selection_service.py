@@ -12,6 +12,7 @@ class TestSelectionService:
     def __init__(self) -> None:
         self._config: Optional[ProjectConfig] = None
         self._selected_ids: List[str] = []
+        self._hidden_result_columns: set[tuple[str, str]] = set()
 
     @property
     def has_project(self) -> bool:
@@ -21,8 +22,22 @@ class TestSelectionService:
     def selected_item_ids(self) -> List[str]:
         return list(self._selected_ids)
 
+    @property
+    def hidden_result_columns(self) -> frozenset[tuple[str, str]]:
+        return frozenset(self._hidden_result_columns)
+
+    def set_hidden_result_columns(self, columns: Iterable[tuple[str, str]]) -> None:
+        self._hidden_result_columns = set(columns)
+
+    def set_result_columns_visible(self, columns: Iterable[tuple[str, str]], visible: bool) -> None:
+        if visible:
+            self._hidden_result_columns.difference_update(columns)
+        else:
+            self._hidden_result_columns.update(columns)
+
     def load_project(self, config: ProjectConfig, select_all: Optional[bool] = None) -> None:
         self._config = config
+        self._hidden_result_columns.clear()
         self._selected_ids = [
             item.item_id for item in config.test_items
             if not item.is_button_test and (select_all is True or (select_all is None and item.default_selected))
@@ -31,6 +46,11 @@ class TestSelectionService:
     def clear_project(self) -> None:
         self._config = None
         self._selected_ids = []
+        self._hidden_result_columns.clear()
+
+    def update_power_config(self, config: ProjectConfig) -> None:
+        """Refresh item data while preserving the ordered selection and visible columns."""
+        self._config = config
 
     def all_items(self) -> List[TestItem]:
         if self._config is None:
@@ -74,6 +94,7 @@ class TestSelectionService:
     def select_defaults(self) -> None:
         """恢复配置文件定义的默认选测项及其原始顺序。"""
         self.set_selected(item.item_id for item in self.all_items() if item.default_selected)
+        self._hidden_result_columns.clear()
 
     def reorder_selected(self, item_ids: Iterable[str]) -> None:
         """只调整选测执行顺序，不改变完整项目及表格原始顺序。"""

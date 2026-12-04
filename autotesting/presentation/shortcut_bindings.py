@@ -21,7 +21,7 @@ SHORTCUT_SPECS = (
     ShortcutSpec("focus_test_item", "测试项下拉框", "Alt+T"),
     ShortcutSpec("stop_test", "停止测试", "Esc"),
     *(ShortcutSpec(f"button_{index}", f"B{index} 按钮", f"Ctrl+{index}") for index in range(1, 6)),
-    ShortcutSpec("test_selected_cell", "测试选中单元格", "Ctrl+Return"),
+    ShortcutSpec("test_selected_cell", "测试选中单元格", "Ctrl+Enter"),
 )
 DEFAULT_SHORTCUTS = {spec.key: spec.default for spec in SHORTCUT_SPECS}
 

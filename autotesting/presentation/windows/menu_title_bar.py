@@ -1,8 +1,9 @@
 """统一绘制菜单、项目标题和窗口按钮，Windows 只负责移动与缩放。"""
 
-from PySide6.QtCore import QEvent, QPoint, QRectF, QTimer, Qt
+from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, QTimer, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QApplication, QHBoxLayout, QLabel, QSizePolicy, QWidget
+from autotesting import APP_NAME
 from autotesting.presentation.window_effects import enable_native_rounding
 
 
@@ -84,9 +85,19 @@ class MenuTitleBar(QWidget):
         row = QHBoxLayout(self)
         row.setContentsMargins(8, 0, 0, 1)
         row.setSpacing(0)
+        logo = QLabel()
+        logo.setPixmap(window.windowIcon().pixmap(QSize(20, 20), window.devicePixelRatioF()))
+        logo.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        row.addWidget(logo)
+        row.addSpacing(5)
+        self.brand_label = QLabel(APP_NAME)
+        self.brand_label.setObjectName("captionBrand")
+        self.brand_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        row.addWidget(self.brand_label)
+        row.addSpacing(14)
         menu_bar.setNativeMenuBar(False)
         menu_bar.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
-        row.addWidget(menu_bar)
+        row.addWidget(menu_bar, alignment=Qt.AlignmentFlag.AlignVCenter)
         row.addStretch()
         self.title_label = QLabel(window.windowTitle())
         self.title_label.setObjectName("captionTitle")

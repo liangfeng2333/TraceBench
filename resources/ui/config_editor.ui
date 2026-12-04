@@ -242,6 +242,20 @@
              </widget>
             </item>
             <item>
+             <widget class="QCheckBox" name="powerConfigCheckBox">
+              <property name="text">
+               <string>启用电源配置</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="powerConfigButton">
+              <property name="text">
+               <string>电源配置…</string>
+              </property>
+             </widget>
+            </item>
+            <item>
              <spacer name="itemOptionsSpacer">
               <property name="orientation">
                <enum>Qt::Orientation::Horizontal</enum>
@@ -253,46 +267,6 @@
                </size>
               </property>
              </spacer>
-            </item>
-           </layout>
-          </item>
-          <item row="4" column="1">
-           <layout class="QHBoxLayout" name="powerOnLayout">
-            <property name="spacing">
-             <number>4</number>
-            </property>
-            <item>
-             <widget class="QCheckBox" name="powerOnCheckBox">
-              <property name="text">
-               <string>开启电源</string>
-              </property>
-              <property name="toolTip">
-               <string>测试此项前设置电压、限流并开启所选通道；电源未连接或操作失败时继续测试</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QWidget" name="powerOnChannelsHost" native="true" />
-            </item>
-           </layout>
-          </item>
-          <item row="5" column="1">
-           <layout class="QHBoxLayout" name="powerOffLayout">
-            <property name="spacing">
-             <number>4</number>
-            </property>
-            <item>
-             <widget class="QCheckBox" name="powerOffCheckBox">
-              <property name="text">
-               <string>关闭电源</string>
-              </property>
-              <property name="toolTip">
-               <string>此项测试正常完成后关闭所选通道；测试报错或取消时保持输出状态，电源操作失败不影响测试</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QWidget" name="powerOffChannelsHost" native="true" />
             </item>
            </layout>
           </item>

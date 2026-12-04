@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 license = {file = "LICENSE"}
 name = "autotesting"
 version = "1.2.0"
-description = "射频设备自动化测试桌面应用"
+description = "TraceBench 射频设备自动化测试桌面应用"
 requires-python = ">=3.10"
 dependencies = [
     "PySide6>=6.5,<7",

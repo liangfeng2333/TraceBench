@@ -1,7 +1,9 @@
 """UNI-T UDP3305S-E 三路可编程直流电源驱动。"""
 
+import time
 from typing import Dict, Optional, Tuple
 
+from autotesting.domain.models import SERIES_POWER_CHANNEL
 from drivers.pyvisa_connector import VisaResource
 from drivers.scpi_instrument import (
     InstrumentDriverError,
@@ -22,6 +24,7 @@ class UniTUDP3305SE(ScpiInstrument):
         2: (30.0, 5.0),
         3: (6.0, 3.0),
     }
+    SERIES_LIMITS = (60.0, 5.0)
 
     def __init__(
         self,
@@ -34,6 +37,30 @@ class UniTUDP3305SE(ScpiInstrument):
         channel_number = self._validate_channel(channel)
         self.write(f"INST CH{channel_number}")
 
+    def _work_mode(self) -> str:
+        return self.query("SOUR:MODE?").strip().upper()
+
+    def set_power_mode(self, mode: str) -> None:
+        if mode not in {"independent", "series"}:
+            raise InstrumentDriverError("UDP3305S-E 支持独立或 SER 模式配置")
+        target = "SER" if mode == "series" else "NORMAL"
+        with self._io_lock:
+            current = self._work_mode()
+            if current == target:
+                return
+            if current not in {"NORMAL", "SER", "PARA"}:
+                raise InstrumentDriverError(f"无法识别 UDP3305S-E 当前模式: {current}")
+            for channel in (("CH1", "CH2") if current == "NORMAL" else (current,)):
+                self.write(f"OUTP {channel},OFF")
+            self.write(f"SOUR:MODE {target}")
+            time.sleep(0.5)
+            if self._work_mode() != target:
+                raise InstrumentDriverError(f"UDP3305S-E 未切换到 {target} 模式")
+
+    def shutdown_outputs(self) -> None:
+        with self._io_lock:
+            self.write("OUTP ALL,OFF")
+
     def enter_remote(self) -> None:
         """该型号直接接受 SCPI，不实现 VXI-11 device_remote；保留键盘锁状态。"""
 
@@ -41,6 +68,10 @@ class UniTUDP3305SE(ScpiInstrument):
         """该型号无 VXI-11 device_local 操作，不将键盘锁开关冒充 Local。"""
 
     def set_voltage(self, channel: int, voltage_v: float) -> None:
+        if channel == SERIES_POWER_CHANNEL:
+            voltage = require_range("UDP3305S-E SER 电压(V)", voltage_v, 0.0, self.SERIES_LIMITS[0])
+            self._write_series(f"SOUR5:VOLT {format_number(voltage)}")
+            return
         channel_number = self._validate_channel(channel)
         maximum_voltage, _maximum_current = self.CHANNEL_LIMITS[channel_number]
         voltage = require_range(
@@ -52,12 +83,18 @@ class UniTUDP3305SE(ScpiInstrument):
             self.write(f"SOUR{channel_number}:VOLT {format_number(voltage)}")
 
     def get_voltage_setpoint(self, channel: int) -> float:
+        if channel == SERIES_POWER_CHANNEL:
+            return self._query_series("SOUR5:VOLT?", numeric=True)
         channel_number = self._validate_channel(channel)
         with self._io_lock:
             self.select_channel(channel_number)
             return self.query_float(f"SOUR{channel_number}:VOLT?")
 
     def set_current(self, channel: int, current_a: float) -> None:
+        if channel == SERIES_POWER_CHANNEL:
+            current = require_range("UDP3305S-E SER 电流(A)", current_a, 0.0, self.SERIES_LIMITS[1])
+            self._write_series(f"SOUR5:CURR {format_number(current)}")
+            return
         channel_number = self._validate_channel(channel)
         _maximum_voltage, maximum_current = self.CHANNEL_LIMITS[channel_number]
         current = require_range(
@@ -68,6 +105,8 @@ class UniTUDP3305SE(ScpiInstrument):
             self.write(f"SOUR{channel_number}:CURR {format_number(current)}")
 
     def get_current_setpoint(self, channel: int) -> float:
+        if channel == SERIES_POWER_CHANNEL:
+            return self._query_series("SOUR5:CURR?", numeric=True)
         channel_number = self._validate_channel(channel)
         with self._io_lock:
             self.select_channel(channel_number)
@@ -81,38 +120,68 @@ class UniTUDP3305SE(ScpiInstrument):
             self.set_current(channel, current_a)
 
     def set_output(self, channel: int, enabled: bool) -> None:
+        if channel == SERIES_POWER_CHANNEL:
+            self._write_series(f"OUTP SER,{'ON' if enabled else 'OFF'}")
+            return
         channel_number = self._validate_channel(channel)
         with self._io_lock:
-            self.select_channel(channel_number)
-            self.write(f"OUTP {'ON' if enabled else 'OFF'}")
+            # CH1/CH2 cannot be selected in SER mode. An unaddressed OUTP could
+            # otherwise act on the previously selected SER output.
+            self.write(f"OUTP CH{channel_number},{'ON' if enabled else 'OFF'}")
 
     def is_output_enabled(self, channel: int) -> bool:
+        if channel == SERIES_POWER_CHANNEL:
+            return parse_boolean(self._query_series("OUTP? SER"))
         channel_number = self._validate_channel(channel)
-        with self._io_lock:
-            self.select_channel(channel_number)
-            return parse_boolean(self.query("OUTP?"))
+        return parse_boolean(self.query(f"OUTP? CH{channel_number}"))
 
     def measure_voltage(self, channel: int) -> float:
+        if channel == SERIES_POWER_CHANNEL:
+            return self._query_series("MEAS:VOLT? SER", numeric=True)
         return self._channel_query_float(channel, "MEAS:VOLT?")
 
     def measure_current(self, channel: int) -> float:
+        if channel == SERIES_POWER_CHANNEL:
+            return self._query_series("MEAS:CURR? SER", numeric=True)
         return self._channel_query_float(channel, "MEAS:CURR?")
 
     def measure_power(self, channel: int) -> float:
+        if channel == SERIES_POWER_CHANNEL:
+            return self._query_series("MEAS:POWE? SER", numeric=True)
         channel_number = self._validate_channel(channel)
         if channel_number == 3:
             # UDP3000S 编程手册只为 CH1/CH2 声明 MEAS:POWE?，CH3 用实测 V×I。
             return self.measure_voltage(channel_number) * self.measure_current(channel_number)
         return self._channel_query_float(channel_number, "MEAS:POWE?")
 
+    def _query_series(self, command: str, *, numeric: bool = False):
+        with self._io_lock:
+            self._require_series()
+            return self.query_float(command) if numeric else self.query(command)
+
+    def _write_series(self, command: str) -> None:
+        with self._io_lock:
+            self._require_series()
+            self.write(command)
+
+    def _require_series(self) -> None:
+        if self._work_mode() != "SER":
+            raise InstrumentDriverError("电源当前未处于 CH1+CH2 的 SER 模式")
+
     def measure_all(self, channel: int) -> PowerMeasurement:
+        if channel == SERIES_POWER_CHANNEL:
+            with self._io_lock:
+                self._require_series()
+                values = self.query_values("MEAS:ALL? SER")
+                if len(values) != 3:
+                    raise InstrumentDriverError(f"UDP3305S-E SER 测量字段数量错误: {values}")
+                return PowerMeasurement(*values)
         channel_number = self._validate_channel(channel)
         with self._io_lock:
-            self.select_channel(channel_number)
-            voltage = self.query_float("MEAS:VOLT?")
-            current = self.query_float("MEAS:CURR?")
+            voltage = self.measure_voltage(channel_number)
+            current = self.measure_current(channel_number)
             power = (
-                self.query_float("MEAS:POWE?")
+                self.measure_power(channel_number)
                 if channel_number in {1, 2}
                 else voltage * current
             )
@@ -146,9 +215,7 @@ class UniTUDP3305SE(ScpiInstrument):
 
     def _channel_query_float(self, channel: int, command: str) -> float:
         channel_number = self._validate_channel(channel)
-        with self._io_lock:
-            self.select_channel(channel_number)
-            return self.query_float(command)
+        return self.query_float(f"{command} CH{channel_number}")
 
     @classmethod
     def _validate_channel(cls, channel: int) -> int:

@@ -6,6 +6,7 @@ from typing import Callable, List, Optional
 
 from drivers.instrument_screenshot import capture_rohde_schwarz_screenshot
 from drivers.pyvisa_connector import VisaResource
+from drivers.rohde_schwarz_noise_figure import RohdeSchwarzNoiseFigure
 from drivers.scpi_instrument import (
     InstrumentDriverError,
     InstrumentIdentity,
@@ -22,7 +23,7 @@ _TRACE_MODES = ("WRIT", "AVER", "MAXH", "MINH", "VIEW", "BLAN")
 _DETECTORS = {"POS": "POS", "NEG": "NEG", "SAMP": "SAMP", "AVER": "AVER", "NORM": "APE"}
 
 
-class RohdeSchwarzFSV3030(ScpiInstrument):
+class RohdeSchwarzFSV3030(RohdeSchwarzNoiseFigure, ScpiInstrument):
     MODEL = "FSV3030"
     _LEVEL = "DISP:TRAC:Y:RLEV"
 
@@ -40,6 +41,7 @@ class RohdeSchwarzFSV3030(ScpiInstrument):
         with self._io_lock:
             self.invalidate_trace_axes()
             self.write("SYST:PRES")
+            self._noise_calibration_channel = None
 
     def select_spectrum_analyzer(self) -> None:
         with self._io_lock:
