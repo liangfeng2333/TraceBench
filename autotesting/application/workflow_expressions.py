@@ -6,6 +6,7 @@ import math
 import operator
 import re
 from dataclasses import dataclass
+from statistics import median
 from typing import Mapping
 
 from autotesting.domain.models import ConfigurationError
@@ -16,6 +17,7 @@ FUNCTIONS = {
     "abs": abs, "round": round, "min": min, "max": max,
     "sum": sum, "len": len,
     "mean": lambda values: sum(values) / len(values),
+    "median": median,
     "first": lambda values: values[0], "last": lambda values: values[-1],
     "floor": math.floor, "ceil": math.ceil,
     "unique": lambda values: list(dict.fromkeys(values)),
@@ -141,12 +143,12 @@ class Expression:
             else:
                 name = node.func.id
                 args = [visit(arg) for arg in node.args]
-                if name in {"sum", "mean", "len", "first", "last", "unique"} or (name in {"min", "max"} and len(args) == 1):
+                if name in {"sum", "mean", "median", "len", "first", "last", "unique"} or (name in {"min", "max"} and len(args) == 1):
                     if len(args) != 1:
                         raise ConfigurationError(f"{name} 需要一个数值列表参数")
                     if not (name == "len" and args[0].kind in {"data", "references"}):
                         require_type(args[0], "list")
-                    if name in {"mean", "min", "max", "first", "last"} and args[0].empty is True:
+                    if name in {"mean", "median", "min", "max", "first", "last"} and args[0].empty is True:
                         raise ConfigurationError(f"{name} 不能统计空列表")
                 else:
                     if name == "abs" and len(args) != 1 or name == "round" and len(args) not in (1, 2):

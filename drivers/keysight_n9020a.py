@@ -5,6 +5,7 @@ import re
 from typing import Callable, List, Optional
 
 from drivers.instrument_profiles import spectrum_family
+from drivers.keysight_noise_figure import KeysightNoiseFigure
 from drivers.pyvisa_connector import VisaResource
 from drivers.spectrum_analysis import SpectrumAnalysisMixin, integer_parameter
 from drivers.scpi_instrument import (
@@ -18,7 +19,7 @@ from drivers.scpi_instrument import (
 )
 
 
-class KeysightN9020A(SpectrumAnalysisMixin, ScpiInstrument):
+class KeysightN9020A(KeysightNoiseFigure, SpectrumAnalysisMixin, ScpiInstrument):
     MODEL = "N9020A"
 
     def __init__(
@@ -55,6 +56,7 @@ class KeysightN9020A(SpectrumAnalysisMixin, ScpiInstrument):
     def preset(self) -> None:
         self.invalidate_trace_axes()
         self.write("SYST:PRES")
+        self._noise_figure_calibrated = False
 
     def configure_phase_noise_log_plot(self) -> None:
         self.write("CONF:LPL")

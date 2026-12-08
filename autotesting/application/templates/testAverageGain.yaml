@@ -1,0 +1,37 @@
+name: 平均增益
+variables: {}
+steps:
+- action: group
+  label: 收集增益点
+  body:
+  - action: collect
+    kind: measurements
+    parameters:
+      CalcItem: ${CalcItem}
+    unit: dB
+    target: gains
+  - action: require
+    condition: len(gains) > 0
+    message: 平均增益至少需要一个测量点
+- action: result
+  expression: round(mean(gains), 3)
+  unit: dB
+  judgment: numeric
+  parameters: {}
+  metadata:
+    gain_point_count: ${len(gains)}
+  columns: {}
+max_steps: 10000
+timeout_seconds: 600
+initialization: auto
+inputs:
+- name: CalcItem
+  label: 依赖增益测试项 ID
+  type: references
+  default:
+  - Gain1
+  - Gain2
+  unit: ''
+cleanup: []
+checks: []
+schema_version: 3

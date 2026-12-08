@@ -174,6 +174,7 @@ QWidget#menuTitleBar { background: #ffffff; border-bottom: 1px solid #dfe5ee; }
 QWidget#menuTitleBar QMenuBar { background: transparent; border: none; padding: 0; }
 QWidget#menuTitleBar QMenuBar::item { padding: 5px 10px; }
 QLabel#captionTitle { color: #64748b; }
+QLabel#captionBrand { color: #15243b; font-weight: 600; }
 QMenu { background: #ffffff; border: 1px solid #d7dfeb; border-radius: 4px; padding: 5px; }
 QMenu::item { padding: 7px 28px 7px 16px; border-radius: 3px; }
 QMenu::item:selected { background: #e7efff; color: #1d4ed8; }

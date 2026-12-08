@@ -19,7 +19,7 @@ class StoredTestCell:
 
 @dataclass(frozen=True)
 class StoredTestRow:
-    """一个 PN 管号及其已经保存的单元格。"""
+    """一个设备序列号及其已经保存的单元格。"""
 
     pn: str
     cells: Tuple[StoredTestCell, ...] = ()

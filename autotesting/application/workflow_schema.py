@@ -4,6 +4,8 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from autotesting.application.workflow_modules import MODULES
 from autotesting.application.workflow_instruments import INSTRUMENT_STEPS, READINGS, WAITING
+from autotesting.application.workflow_noise_figure import NOISE_FIGURE_ACTION
+from autotesting.domain.models import POWER_CONTROL_CHANNELS, POWER_MODES, POWER_SAMPLE_CHANNELS
 
 
 @dataclass(frozen=True)
@@ -30,7 +32,8 @@ class Action:
 
 
 INSTRUMENTS = (("信号源", "signal_source"), ("频谱仪", "spectrum_analyzer"), ("电源", "power_supply"))
-CHANNEL = Field("channel", "电源通道", "choice", 1, (("CH1", 1), ("CH2", 2), ("CH3", 3)))
+CHANNEL = Field("channel", "电源通道", "choice", 1, tuple((label, channel) for channel, label in POWER_CONTROL_CHANNELS.items()))
+SAMPLE_CHANNEL = replace(CHANNEL, choices=tuple((label, channel) for channel, label in POWER_SAMPLE_CHANNELS.items()))
 TARGET = Field("target", "保存变量", "name", "value")
 EXPRESSION = Field("expression", "表达式", "expression", "0")
 UNIT = Field("unit", "结果单位", "text", "")
@@ -84,7 +87,7 @@ ACTIONS = {
     "prompt": Action("弹窗提示", (
         Field("dialog_title", "弹窗标题", "text", "操作提示"),
         Field("message", "提示内容", "text", "请确认操作已完成，然后继续测试。"),
-    ), category="流程控制", description="显示多行提示，点击继续后执行后续步骤。标题和内容可插入流程参数、步骤结果及当前 PN 等变量。",
+    ), category="流程控制", description="显示多行提示，点击继续后执行后续步骤。标题和内容可插入流程参数、步骤结果及当前 SN 等变量。",
         keywords=("弹窗", "提示", "消息", "确认", "变量", "人工操作")),
     "serial": Action("发送串口指令", (Field("commands", "十六进制指令（每行一条）", "commands", ""),)),
     "serial_frame": Action("发送 HEX 帧（变量 + CRC）", (
@@ -98,9 +101,23 @@ ACTIONS = {
     "analyzer_span": Action("设置频谱仪频宽", (Field("value", "频宽（MHz）", default="5"),)),
     "analyzer_reference": Action("设置频谱仪参考电平", (Field("value", "参考电平（dBm）", default="20"),)),
     "analyzer_peak": Action("采集频谱仪峰值功率", (TARGET,)),
+    NOISE_FIGURE_ACTION: Action("采集噪声系数", (
+        Field("rf_frequencies", "输入 RF 频点列表", default="[10700]", unit="MHz"),
+        Field("lo_frequency", "本振频率（同频填 0）", default="0", unit="MHz"),
+        Field("averages", "平均次数", default="10"),
+        Field("frequency_target", "保存输入 RF（Hz）", "name", "nfRfFrequencies"),
+        Field("if_frequency_target", "保存输出 IF（Hz）", "name", "nfIfFrequencies"),
+        Field("target", "保存噪声系数（dB）", "name", "nfValues"),
+        Field("gain_target", "保存增益（dB）", "name", "nfGains"),
+        Field("parameters", "测量点合格规则（可选）", "mapping", {}, optional=True),
+    ), category="频谱仪", description="按已校准的频点批量采集 NF 和增益并记录逐点明细。频点、本振和平均次数可使用固定值或流程输入。",
+        keywords=("NF", "噪声系数", "LNB", "增益", "校准")),
     "power_voltage": Action("设置电源电压", (CHANNEL, Field("value", "电压（V）", default="0"))),
+    "power_current": Action("设置电源限流", (CHANNEL, Field("value", "限流（A）", default="0"))),
+    "power_mode": Action("设置电源模式", (Field("mode", "电源模式", "choice", "independent",
+                                                tuple((label, mode) for mode, label in POWER_MODES.items() if mode)),)),
     "power_output": Action("电源输出开关", (CHANNEL, Field("enabled", "开启通道输出", "bool", True))),
-    "power_measure": Action("采集电源数值", (CHANNEL,
+    "power_measure": Action("采集电源数值", (SAMPLE_CHANNEL,
         Field("measurement", "测量类型", "choice", "power", (("功耗（W）", "power"), ("电压（V）", "voltage"), ("电流（A）", "current"))), TARGET)),
     "power_sample": Action("记录功耗采样", (
         Field("point", "采样点名称", "text", "带载功耗"),
@@ -140,6 +157,10 @@ for key, (label, device, _method, definitions) in INSTRUMENT_STEPS.items():
         fields.append(TARGET)
     if key == "analyzer_peak":
         fields.append(Field("frequency_target", "峰值频率结果", "name", "markerFrequency", advanced=True))
+        fields.append(Field("fresh_sweep", "单次扫频后读取（随后恢复连续扫描）", "bool", False,
+                            advanced=True, optional=True))
+        fields.append(Field("retry_window", "复测电平窗口（留空不复测）", default="[]", unit="dBm",
+                            advanced=True, optional=True))
     category = "信号源" if device == "signal_source" else "频谱仪"
     ACTIONS[key] = Action(label, tuple(fields), category=category, description=f"{label}，按表单填写设置值或选择流程参数。",
         keywords=(key, "RF" if key == "source_output" else "", "PN" if "相噪" in label else ""))
@@ -157,7 +178,7 @@ for key in ("sample", "result", "require", "fail"):
     ACTIONS[key] = replace(ACTIONS[key], category="记录与判定")
 for key in ("serial", "serial_frame", "scpi_write", "scpi_query"):
     ACTIONS[key] = replace(ACTIONS[key], category="通信与高级")
-for key in ("power_voltage", "power_output", "power_measure"):
+for key in ("power_voltage", "power_current", "power_mode", "power_output", "power_measure"):
     ACTIONS[key] = replace(ACTIONS[key], category="电源")
 ACTIONS["sample"] = replace(ACTIONS["sample"], label="记录测量点")
 ACTIONS["sample"] = replace(ACTIONS["sample"], fields=ACTIONS["sample"].fields + (
@@ -311,7 +332,9 @@ def action_summary(node):
 
 
 def expression_kind(action, field):
-    if action == "analyzer_find_peaks" and field == "exclude":
+    if (action, field) in {("analyzer_find_peaks", "exclude"), ("analyzer_peak", "retry_window")}:
+        return "list"
+    if action == NOISE_FIGURE_ACTION and field == "rf_frequencies":
         return "list"
     if action == "set" or action == "read_parameter" and field == "default":
         return None

@@ -14,7 +14,7 @@ class ShortcutSpec:
 
 
 SHORTCUT_SPECS = (
-    ShortcutSpec("focus_pn", "PN 管号输入框", "Alt+P"),
+    ShortcutSpec("focus_pn", "SN 序列号输入框", "Alt+P"),
     ShortcutSpec("single_test", "单独测试", "F6"),
     ShortcutSpec("start_test", "开始测试", "F5"),
     ShortcutSpec("next_parameter", "下一参数", "F7"),
@@ -56,6 +56,9 @@ class MainWindowShortcuts(QObject):
             shortcut.activated.connect(lambda key=spec.key: activate(key))
             self._shortcuts[spec.key] = shortcut
         restored = {**DEFAULT_SHORTCUTS, **saved} if isinstance(saved, dict) else DEFAULT_SHORTCUTS
+        # 修正旧版把显示名误存为默认绑定的配置。Qt 用 Return 表示主键盘回车。
+        if restored["test_selected_cell"] == "Ctrl+Enter" and "Ctrl+Return" not in restored.values():
+            restored["test_selected_cell"] = DEFAULT_SHORTCUTS["test_selected_cell"]
         try:
             self.set_bindings(restored)
         except ValueError:

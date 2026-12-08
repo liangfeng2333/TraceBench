@@ -18,7 +18,10 @@ class TestDataPersistenceError(RuntimeError):
 
 
 class SqliteTestDataRepository:
-    """每次写入使用独立事务，程序异常退出后已提交数据仍可恢复。"""
+    """每次写入使用独立事务，程序异常退出后已提交数据仍可恢复。
+
+    磁盘数据库沿用 pn 列名，其值是设备序列号。
+    """
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -30,7 +33,7 @@ class SqliteTestDataRepository:
             with self._connect() as connection:
                 self._ensure_current_row(connection, project_key, pn)
         except sqlite3.Error as exc:
-            raise TestDataPersistenceError(f"无法自动保存 PN 行 {pn}: {exc}") from exc
+            raise TestDataPersistenceError(f"无法自动保存 SN 行 {pn}: {exc}") from exc
 
     def save_cells(
         self,
@@ -108,7 +111,7 @@ class SqliteTestDataRepository:
                     ],
                 )
         except sqlite3.Error as exc:
-            raise TestDataPersistenceError(f"无法自动保存 PN {pn} 的测试数据: {exc}") from exc
+            raise TestDataPersistenceError(f"无法自动保存 SN {pn} 的测试数据: {exc}") from exc
 
     def load_attempts(
         self, project_key: str, pn: Optional[str] = None, limit: int = 500,
@@ -194,7 +197,7 @@ class SqliteTestDataRepository:
                     temporary_name = handle.name
                     writer = csv.writer(handle)
                     writer.writerow((
-                        "attempt_id", "recorded_at_utc", "project_key", "pn",
+                        "attempt_id", "recorded_at_utc", "project_key", "sn",
                         "item_id", "item_name", "step", "result_status",
                         "result_message", "config_sha256", "column_key",
                         "display_text", "numeric_value", "unit", "cell_status",
@@ -275,7 +278,7 @@ class SqliteTestDataRepository:
         """, (project_key, pn, project_key))
 
     def replace_current_rows(self, project_key: str, rows: Sequence[StoredTestRow]) -> None:
-        """原子替换当前表，历史记录的 PN、时间与测量值保持原样。"""
+        """原子替换当前表，历史记录的 SN、时间与测量值保持原样。"""
         try:
             with self._connect() as connection:
                 # test_attempts 引用 test_rows，保留行身份以免级联删除历史。

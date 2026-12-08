@@ -201,7 +201,7 @@ class Ui_ResultCurveDialog(object):
         self.windowLabel.setText(QCoreApplication.translate("ResultCurveDialog", u"\u5e73\u5747\u7a97\u53e3", None))
         self.showRawCheck.setText(QCoreApplication.translate("ResultCurveDialog", u"\u663e\u793a\u539f\u59cb\u70b9", None))
         self.resetButton.setText(QCoreApplication.translate("ResultCurveDialog", u"\u6062\u590d\u89c6\u56fe", None))
-        self.pnLabel.setText(QCoreApplication.translate("ResultCurveDialog", u"PN \u66f2\u7ebf", None))
+        self.pnLabel.setText(QCoreApplication.translate("ResultCurveDialog", u"SN \u66f2\u7ebf", None))
         self.selectAllButton.setText(QCoreApplication.translate("ResultCurveDialog", u"\u5168\u9009", None))
         self.selectNoneButton.setText(QCoreApplication.translate("ResultCurveDialog", u"\u6e05\u7a7a", None))
         self.statusLabel.setText("")

@@ -1,0 +1,62 @@
+name: 噪声系数
+variables: {}
+steps:
+- action: analyzer_noise_figure
+  rf_frequencies: NFRFFrequenciesMHz
+  lo_frequency: NFLOFrequencyMHz
+  averages: NFAverages
+  frequency_target: nfRfFrequencies
+  if_frequency_target: nfIfFrequencies
+  target: nfValues
+  gain_target: nfGains
+  parameters:
+    mode: ${NFLimitMode}
+    maximum: ${NFMaxDb}
+- action: result
+  expression: max(nfValues)
+  unit: dB
+  judgment: numeric
+  parameters:
+    mode: ${NFLimitMode}
+    maximum: ${NFMaxDb}
+  metadata: {}
+  columns: {}
+max_steps: 10000
+timeout_seconds: 600
+initialization: auto
+inputs:
+- name: NFRFFrequenciesMHz
+  label: 输入 RF 频点
+  type: list
+  default: [10700]
+  unit: MHz
+- name: NFLOFrequencyMHz
+  label: 本振频率（同频填 0）
+  type: number
+  default: 0
+  unit: MHz
+  minimum: 0
+  maximum: 100000
+- name: NFAverages
+  label: 平均次数
+  type: integer
+  default: 10
+  unit: ''
+  minimum: 1
+  maximum: 32767
+- name: NFLimitMode
+  label: 判定方式
+  type: text
+  default: none
+  unit: ''
+  choices:
+  - {label: 仅记录, value: none}
+  - {label: 按上限判定, value: maximum}
+- name: NFMaxDb
+  label: NF 上限
+  type: number
+  default: 1
+  unit: dB
+cleanup: []
+checks: []
+schema_version: 3

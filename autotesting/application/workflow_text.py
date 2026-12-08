@@ -2,14 +2,34 @@
 
 import re
 from datetime import datetime
+from itertools import islice
 from string import Formatter
 
+from autotesting.application.workflow_modules import walk_nodes
 from autotesting.domain.models import ConfigurationError
 
 
 RUNTIME_TEXT_DEFAULTS = {"timestamp": "20000101_000000_000000", "date": "20000101", "time": "000000",
-                         "PN": "", "item_id": "", "item_name": ""}
+                         "SN": "", "PN": "", "item_id": "", "item_name": ""}
 INVALID_FILENAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def workflow_runtime_text_defaults(workflow, input_names):
+    """老流程已定义 SN 时，继续使用它自己的变量和旧版序列号变量 PN。"""
+    defaults = dict(RUNTIME_TEXT_DEFAULTS)
+    if "SN" in input_names or "SN" in workflow.get("variables", {}):
+        defaults.pop("SN")
+        return defaults
+    try:
+        for node in islice(walk_nodes(workflow), 1000):
+            if any(value == "SN" for key, value in node.items()
+                   if key in {"target", "variable"} or key.endswith("_target")):
+                defaults.pop("SN")
+                break
+    except (AttributeError, KeyError, TypeError, RecursionError):
+        # 草稿可能尚未填写完整，正式校验会给出具体的步骤错误。
+        pass
+    return defaults
 
 
 def message_parts(template):
@@ -67,10 +87,10 @@ def render_message_template(template, variables, inputs=()):
     return message
 
 
-def runtime_text_values(item=None, pn="", started=None):
+def runtime_text_values(item=None, sn="", started=None):
     started = started or datetime.now()
     return {"timestamp": started.strftime("%Y%m%d_%H%M%S_%f"), "date": started.strftime("%Y%m%d"),
-            "time": started.strftime("%H%M%S"), "PN": str(pn),
+            "time": started.strftime("%H%M%S"), "SN": str(sn), "PN": str(sn),
             "item_id": item.item_id if item is not None else "",
             "item_name": item.name if item is not None else ""}
 

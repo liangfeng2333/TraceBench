@@ -5,6 +5,7 @@ import re
 from uuid import uuid4
 
 from autotesting.application.workflow_schema import ACTIONS
+from autotesting.application.workflow_noise_figure import NOISE_FIGURE_OUTPUTS
 
 
 def walk_steps(nodes):
@@ -18,7 +19,7 @@ def clone_steps(nodes, workflow, variables):
     copied = deepcopy(nodes)
     names = {}
     for node in walk_steps(copied):
-        for key in ('target', 'frequency_target', 'variable', 'totals_target'):
+        for key in (*NOISE_FIGURE_OUTPUTS, 'variable', 'totals_target'):
             if node.get(key) and not (key == 'target' and node['action'] == 'append'):
                 old = node[key]
                 names.setdefault(old, old[:43] + '_copy_' + uuid4().hex[:10])

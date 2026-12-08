@@ -3,6 +3,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
+from autotesting.domain.models import SERIES_POWER_CHANNEL, TRACK_POWER_CHANNEL
 from drivers.agilent_e8251a import AgilentE8251A
 from drivers.keysight_n9020a import KeysightN9020A
 from drivers.rigol_dp832 import RigolDP832
@@ -260,6 +261,46 @@ class KeysightN9020ATest(unittest.TestCase):
 
 
 class RigolDP832Test(unittest.TestCase):
+    def test_switches_to_synchronous_tracking_and_samples_combined_power(self):
+        resource = FakeVisaResource({"MEAS:POWE? CH1": "12.5", "MEAS:POWE? CH2": "15.5",
+                                     "SYST:TRACKM?": "INDE", "SYST:ONOFFS?": "ON"})
+        def write(command):
+            resource.writes.append(command)
+            if command.startswith("OUTP:TRAC CH"):
+                channel, state = command.split()[1].split(",")
+                resource.responses[f"OUTP:TRAC? {channel}"] = state
+            if command == "SYST:TRACKM SYNC":
+                resource.responses["SYST:TRACKM?"] = "SYNC"
+            if command == "SYST:ONOFFS OFF":
+                resource.responses["SYST:ONOFFS?"] = "OFF"
+            return len(command)
+        resource.write = write
+        driver = RigolDP832(resource)
+        driver.set_power_mode("track")
+        driver.set_power_mode("track")
+        self.assertEqual(["OUTP CH1,OFF", "OUTP CH2,OFF", "SYST:TRACKM SYNC", "SYST:ONOFFS OFF",
+                          "OUTP:TRAC CH1,ON", "OUTP:TRAC CH2,ON"], resource.writes)
+        self.assertEqual(28.0, driver.measure_power(TRACK_POWER_CHANNEL))
+        driver.set_power_mode("independent")
+        with self.assertRaisesRegex(InstrumentDriverError, "跟踪"):
+            driver.measure_power(TRACK_POWER_CHANNEL)
+        self.assertEqual(["OUTP:TRAC CH1,OFF", "OUTP:TRAC CH2,OFF"], resource.writes[-2:])
+
+    def test_power_sampling_reads_both_tracked_channels_individually(self) -> None:
+        from autotesting.application.power_sampling import read_power_sample
+
+        resource = FakeVisaResource({
+            "OUTP? CH1": "ON", "OUTP? CH2": "ON",
+            "MEAS:POWE? CH1": "12.5", "MEAS:POWE? CH2": "15.5",
+        })
+        driver = RigolDP832(resource)
+        sample = read_power_sample(lambda: driver, [1, 2], 0, skip_disabled=True)
+        self.assertEqual({"1": 12.5, "2": 15.5}, sample["channels"])
+        self.assertEqual(28, sum(sample["channels"].values()))
+        self.assertEqual({}, sample["errors"])
+        self.assertEqual(["OUTP? CH1", "MEAS:POWE? CH1", "OUTP? CH2", "MEAS:POWE? CH2"], resource.queries)
+        self.assertEqual([], resource.writes)
+
     def test_configures_channel_safely_and_measures_all(self) -> None:
         resource = FakeVisaResource({"MEAS:ALL? CH1": "12.0,0.5,6.0"})
         driver = RigolDP832(resource)
@@ -285,12 +326,39 @@ class RigolDP832Test(unittest.TestCase):
 
 
 class UniTUDP3305SETest(unittest.TestCase):
-    def test_selects_channel_before_each_operation(self) -> None:
+    def test_configures_series_output_and_reads_voltage_current_and_power(self):
+        resource = FakeVisaResource({"SOUR:MODE?": "NORMAL", "MEAS:ALL? SER": "28.0,0.5,14.0",
+                                     "MEAS:VOLT? SER": "28.0", "MEAS:CURR? SER": "0.5"})
+        def write(command):
+            resource.writes.append(command)
+            if command.startswith("SOUR:MODE "):
+                resource.responses["SOUR:MODE?"] = command.split()[1]
+            return len(command)
+        resource.write = write
+        driver = UniTUDP3305SE(resource)
+        with patch("drivers.unit_udp3305s_e.time.sleep") as wait:
+            driver.set_power_mode("series")
+            driver.set_power_mode("series")
+        wait.assert_called_once_with(0.5)
+        channel = SERIES_POWER_CHANNEL
+        driver.set_voltage(channel, 28.0)
+        driver.set_current(channel, 0.75)
+        driver.set_output(channel, True)
+        self.assertEqual(["OUTP CH1,OFF", "OUTP CH2,OFF", "SOUR:MODE SER", "SOUR5:VOLT 28",
+                          "SOUR5:CURR 0.75", "OUTP SER,ON"], resource.writes)
+        self.assertEqual(28.0, driver.measure_voltage(channel))
+        self.assertEqual(0.5, driver.measure_current(channel))
+        self.assertEqual(14.0, driver.measure_all(channel).power_w)
+        with patch("drivers.unit_udp3305s_e.time.sleep"):
+            driver.set_power_mode("independent")
+        self.assertEqual(["OUTP SER,OFF", "SOUR:MODE NORMAL"], resource.writes[-2:])
+
+    def test_addresses_output_and_readings_to_the_requested_channel(self) -> None:
         resource = FakeVisaResource(
             {
-                "MEAS:VOLT?": "5.0",
-                "MEAS:CURR?": "0.2",
-                "MEAS:POWE?": "1.0",
+                "MEAS:VOLT? CH3": "5.0",
+                "MEAS:CURR? CH3": "0.2",
+                "MEAS:POWE? CH3": "1.0",
             }
         )
         driver = UniTUDP3305SE(resource)
@@ -301,28 +369,39 @@ class UniTUDP3305SETest(unittest.TestCase):
 
         self.assertEqual(
             [
-                "INST CH3",
-                "OUTP OFF",
+                "OUTP CH3,OFF",
                 "INST CH3",
                 "SOUR3:VOLT 5",
                 "INST CH3",
                 "SOUR3:CURR 1",
-                "INST CH3",
-                "OUTP ON",
-                "INST CH3",
+                "OUTP CH3,ON",
             ],
             resource.writes,
         )
         self.assertEqual(5.0, measurement.voltage_v)
         self.assertEqual(0.2, measurement.current_a)
         self.assertEqual(1.0, measurement.power_w)
+        self.assertEqual(["MEAS:VOLT? CH3", "MEAS:CURR? CH3"], resource.queries)
+
+    def test_reads_series_power_without_selecting_or_switching_the_output(self) -> None:
+        resource = FakeVisaResource({"SOUR:MODE?": "SER", "OUTP? SER": "ON", "MEAS:POWE? SER": "26.40"})
+        driver = UniTUDP3305SE(resource)
+        self.assertTrue(driver.is_output_enabled(5))
+        self.assertEqual(26.4, driver.measure_power(5))
+        self.assertEqual(["SOUR:MODE?", "OUTP? SER", "SOUR:MODE?", "MEAS:POWE? SER"], resource.queries)
+        self.assertEqual([], resource.writes)
+
+        normal = FakeVisaResource({"SOUR:MODE?": "NORMAL"})
+        with self.assertRaisesRegex(InstrumentDriverError, "SER"):
+            UniTUDP3305SE(normal).measure_power(5)
+        self.assertEqual(["SOUR:MODE?"], normal.queries)
 
     def test_computes_channel_three_power_from_voltage_and_current(self) -> None:
-        resource = FakeVisaResource({"MEAS:VOLT?": "5.0", "MEAS:CURR?": "0.2"})
+        resource = FakeVisaResource({"MEAS:VOLT? CH3": "5.0", "MEAS:CURR? CH3": "0.2"})
         measurement = UniTUDP3305SE(resource).measure_all(3)
 
         self.assertEqual(1.0, measurement.power_w)
-        self.assertNotIn("MEAS:POWE?", resource.queries)
+        self.assertNotIn("MEAS:POWE? CH3", resource.queries)
 
     def test_channel_setpoints_explicitly_address_source_number(self) -> None:
         resource = FakeVisaResource({'SOUR1:VOLT?': '28', 'SOUR3:VOLT?': '5',

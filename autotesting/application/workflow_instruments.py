@@ -69,10 +69,38 @@ def _read_when_ready(runner, read, not_ready, timeout, hint):
         return value, runner.now() - started if waited else None
 
 
+def _read_peak(runner, device, fresh_sweep, window):
+    from autotesting.application.workflow_expressions import numeric
+    from autotesting.domain.models import ConfigurationError
+    from drivers.scpi_instrument import SpectrumMarkerDataNotReady
+
+    if not isinstance(window, list) or window and (len(window) != 2 or window[0] > window[1]):
+        raise ConfigurationError("复测电平窗口需要 [下限, 上限]，下限不能大于上限")
+    fresh_sweep = fresh_sweep or bool(window)
+    readings = []
+    try:
+        for _ in range(3 if window else 1):
+            runner.check()
+            if fresh_sweep:
+                device.single_sweep()
+            marker, waited = _read_when_ready(
+                runner, device.peak_marker, SpectrumMarkerDataNotReady, SPECTRUM_PEAK_READY_TIMEOUT,
+                "请检查频谱仪扫频和迹线是否更新，以及待测件 RF 输出是否位于当前频宽内")
+            power = numeric(marker.amplitude_dbm)
+            readings.append((power, marker, waited))
+            if not window or window[0] <= power <= window[1]:
+                return marker, waited, [reading[0] for reading in readings]
+        _, marker, waited = sorted(readings, key=lambda reading: reading[0])[1]
+        return marker, waited, [reading[0] for reading in readings]
+    finally:
+        if fresh_sweep:
+            device.set_continuous_sweep(True)
+
+
 def execute_instrument(runner, node, record):
     from autotesting.application.workflow_expressions import numeric
     from autotesting.domain.models import ConfigurationError
-    from drivers.scpi_instrument import PhaseNoiseDataNotReady, SpectrumMarkerDataNotReady
+    from drivers.scpi_instrument import PhaseNoiseDataNotReady
     label, device_id, method, fields = INSTRUMENT_STEPS[node["action"]]
     arguments = []
     for key, _label, kind, _default, _unit, scale in fields:
@@ -123,6 +151,7 @@ def execute_instrument(runner, node, record):
         arguments=arguments[2:]
         arguments.append(2)
     readiness_wait = None
+    peak_attempts = []
     if node["action"] in {"analyzer_rbw", "analyzer_vbw"}:
         result = getattr(device, method)(arguments[0], auto=True) if arguments[1] else getattr(device, method)(arguments[0])
     elif node["action"] == "analyzer_marker_read":
@@ -130,9 +159,8 @@ def execute_instrument(runner, node, record):
             runner, device.read_phase_noise_marker, PhaseNoiseDataNotReady, PHASE_NOISE_READY_TIMEOUT,
             "请检查 RF 输入和载波")
     elif node["action"] == "analyzer_peak":
-        result, readiness_wait = _read_when_ready(
-            runner, device.peak_marker, SpectrumMarkerDataNotReady, SPECTRUM_PEAK_READY_TIMEOUT,
-            "请检查频谱仪扫频和迹线是否更新，以及待测件 RF 输出是否位于当前频宽内")
+        window = runner.evaluate(node, "retry_window") if "retry_window" in node else []
+        result, readiness_wait, peak_attempts = _read_peak(runner, device, node.get("fresh_sweep", False), window)
     else:
         result = getattr(device, method)(*arguments)
     if node["action"] == "source_output":
@@ -147,6 +175,9 @@ def execute_instrument(runner, node, record):
         else:
             runner.variables[node["target"]] = numeric(result)
         record["detail"] = f"{label}: {result}"
+        if len(peak_attempts) > 1:
+            record["peak_attempts_dbm"] = peak_attempts
+            record["detail"] += "（读数 " + "、".join(f"{power:g}" for power in peak_attempts) + " dBm）"
         if readiness_wait is not None:
             record["detail"] += f"（等待读数 {readiness_wait:.3f} s）"
     else:

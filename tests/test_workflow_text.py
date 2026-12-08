@@ -56,15 +56,17 @@ class RuntimeFieldsTest(unittest.TestCase):
             analyzer = Mock()
             analyzer.screenshot.return_value = ScreenshotImage(GIF, "gif")
             workflow = flow([
-                action("analyzer_screenshot", directory=directory, prefix="{PN}_{item_name}_{timestamp}_{freq:.3f}"),
-                action("sample", expression="freq", label="{date}_{time}_{PN}", metadata={"captured_at": "${timestamp}"}),
-                action("result", expression="freq", metadata={"captured_at": "${timestamp}", "pipe": "${PN}"}),
+                action("analyzer_screenshot", directory=directory, prefix="{SN}_{item_name}_{timestamp}_{freq:.3f}"),
+                action("sample", expression="freq", label="{date}_{time}_{SN}", metadata={"captured_at": "${timestamp}"}),
+                action("result", expression="freq", metadata={"captured_at": "${timestamp}", "serial_number": "${SN}"}),
             ], {"freq": 1400.1254}, cleanup=[])
             context = TestExecutionContext(SimpleNamespace(spectrum_analyzer=lambda: analyzer), pn="PN/1", run_started_at=STARTED)
             result = WorkflowTestStep().execute(item(workflow, name="增益"), context)
             variables = result.metadata["workflow_variables"]
             timestamp = "20261028_143009_123456"
             self.assertEqual(timestamp, variables["timestamp"])
+            self.assertEqual("PN/1", result.metadata["serial_number"])
+            self.assertEqual(variables["SN"], variables["PN"])
             self.assertEqual(timestamp, result.metadata["captured_at"])
             self.assertEqual(timestamp, result.measurements[0].metadata["captured_at"])
             self.assertEqual("20261028_143009_PN/1", result.measurements[0].name)
@@ -96,6 +98,18 @@ class RuntimeFieldsTest(unittest.TestCase):
         config.list_test_items.return_value = []
         result = TestExecutionService(config, Mock(), sleep=lambda _seconds: None).execute_item("Custom", pn="PN88")
         self.assertEqual("PN88", result.metadata["pipe"])
+
+    def test_existing_workflows_keep_their_custom_sn_input_or_result(self):
+        result_step = action("result", metadata={"own": "${SN}", "legacy_serial": "${PN}"})
+        custom_input = flow([result_step], cleanup=[])
+        custom_input["inputs"] = [{"name": "SN", "type": "text", "default": "own serial field"}]
+        custom_result = flow([action("set", target="SN", expression="17"), result_step], cleanup=[])
+        context = TestExecutionContext(None, pn="SER001")
+        for workflow, expected in ((custom_input, "own serial field"), (custom_result, 17.0)):
+            with self.subTest(expected=expected):
+                result = WorkflowTestStep().execute(item(workflow), context)
+                self.assertEqual(expected, result.metadata["own"])
+                self.assertEqual("SER001", result.metadata["legacy_serial"])
 
 
 class FilenameEditorTest(unittest.TestCase):

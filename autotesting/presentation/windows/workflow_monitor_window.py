@@ -95,7 +95,7 @@ class WorkflowMonitorDialog(QDialog):
         add(workflow["steps"], self.tree)
         self.tree.expandAll()
         self.tree.resizeColumnToContents(0)
-        prefix = f"PN {pn} · " if pn else ""
+        prefix = f"SN {pn} · " if pn else ""
         self.progress_label.setText(f"{prefix}{item.name} · 准备执行")
         self.progress_label.setStyleSheet("")
         self.loop_label.setText("")

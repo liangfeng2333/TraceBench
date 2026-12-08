@@ -2,7 +2,7 @@
 
 from PySide6.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QWidget
 
-from autotesting.domain.models import PowerControl
+from autotesting.domain.models import POWER_CONTROL_CHANNELS, PowerControl
 
 
 class PowerControlWidget(QWidget):
@@ -16,8 +16,8 @@ class PowerControlWidget(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
-        for channel in (1, 2, 3):
-            checkbox = QCheckBox(f"CH{channel}")
+        for channel, label in POWER_CONTROL_CHANNELS.items():
+            checkbox = QCheckBox(label)
             self.checkboxes.append(checkbox)
             if configure:
                 group = QWidget(self)
@@ -30,8 +30,8 @@ class PowerControlWidget(QWidget):
                 current = QLineEdit()
                 voltage.setPlaceholderText("电压（V）")
                 current.setPlaceholderText("保持")
-                voltage.setToolTip(f"CH{channel} 电压（V）")
-                current.setToolTip(f"CH{channel} 限流（A）；留空保持仪器原设定")
+                voltage.setToolTip(f"{label} 电压（V）")
+                current.setToolTip(f"{label} 限流（A），留空保持仪器原设定")
                 voltage.setMaximumWidth(80)
                 current.setMaximumWidth(90)
                 fields.addWidget(voltage, 1, 0)
@@ -55,9 +55,9 @@ class PowerControlWidget(QWidget):
         channels = control.get("Channels", [control])
         selected = {entry.get("Channel", 1): entry for entry in channels}
         self._channel_values = selected
-        for index, checkbox in enumerate(self.checkboxes):
-            entry = selected.get(index + 1, {})
-            checkbox.setChecked(index + 1 in selected)
+        for index, (channel, checkbox) in enumerate(zip(POWER_CONTROL_CHANNELS, self.checkboxes)):
+            entry = selected.get(channel, {})
+            checkbox.setChecked(channel in selected)
             if self.configure:
                 self.voltage_edits[index].setText(str(entry.get("Voltage", 0.0)))
                 current = entry.get("Current")
@@ -67,18 +67,20 @@ class PowerControlWidget(QWidget):
 
     def raw_control(self, enabled):
         channels = []
-        for index, checkbox in enumerate(self.checkboxes):
+        for index, (channel, checkbox) in enumerate(zip(POWER_CONTROL_CHANNELS, self.checkboxes)):
             if checkbox.isChecked():
-                entry = {"Channel": index + 1, "Voltage": 0.0}
+                entry = {"Channel": channel, "Voltage": 0.0}
                 if self.configure:
                     entry["Voltage"] = self.voltage_edits[index].text()
                     entry["Current"] = self.current_edits[index].text()
                 else:
-                    original = self._channel_values.get(index + 1, {})
+                    original = self._channel_values.get(channel, {})
                     entry["Voltage"] = original.get("Voltage", 0.0)
                     if original.get("Current") is not None:
                         entry["Current"] = original["Current"]
                 channels.append(entry)
+        if not channels and not enabled:
+            return PowerControl().to_mapping()
         if len(channels) == 1:
             return {"Enabled": enabled, **channels[0]}
         return {"Enabled": enabled, "Channels": channels}

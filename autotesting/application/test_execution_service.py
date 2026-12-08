@@ -22,9 +22,13 @@ from autotesting.application.rf_test_steps import (
 )
 from autotesting.application.power_sampling import PowerSampler, select_power_samples
 from autotesting.application.instrument_state import InstrumentStateManager
+from autotesting.application.noise_figure import NoiseFigureService
 from autotesting.application.workflow_modules import walk_nodes, workflow_dependencies
 from autotesting.application.ports import SerialCommandSender, WorkflowPrompt
-from autotesting.domain.models import ConfigurationError, PowerControl, ProjectConfig, TestItem, parse_serial_commands
+from autotesting.domain.models import (
+    ConfigurationError, POWER_CONTROL_CHANNELS, SERIES_POWER_CHANNEL, PowerControl,
+    ProjectConfig, TestItem, parse_serial_commands,
+)
 from autotesting.domain.test_results import TestResult, TestStatus
 
 
@@ -57,6 +61,7 @@ class TestExecutionService:
         self._front_attenuation_db = 0.0
         self._measurement_delay_seconds = 0.0
         self._results: "OrderedDict[str, TestResult]" = OrderedDict()
+        self.noise_figure = NoiseFigureService()
 
     @property
     def available_steps(self) -> Tuple[str, ...]:
@@ -75,6 +80,18 @@ class TestExecutionService:
     def finish_test_session(self) -> List[str]:
         """忽略测试取消标志，逐台恢复校准及 Local，然后清除配置缓存。"""
         return self._instruments.finish_test_session()
+
+    def calibrate_noise_figure(self, plan, correction):
+        return self.calibrate_noise_figure_groups((plan,), correction)[0]
+
+    def calibrate_noise_figure_groups(self, plans, correction):
+        self.begin_test_session()
+        try:
+            analyzer = self._instruments.spectrum_analyzer()
+            return self.noise_figure.calibrate_groups(analyzer, plans, correction)
+        finally:
+            for warning in self.finish_test_session():
+                logger.warning("NF 校准后归还仪器：%s", warning)
 
     def set_serial_command_sender(self, sender: SerialCommandSender) -> None:
         self._serial_command_sender = sender
@@ -339,6 +356,7 @@ class TestExecutionService:
             "serial_command_sender": self._serial_command_sender,
             "on_workflow_event": on_workflow_event,
             "workflow_prompt": self._workflow_prompt,
+            "noise_figure": self.noise_figure,
             "pn": str(pn),
             "run_started_at": datetime.now(),
         }
@@ -350,7 +368,7 @@ class TestExecutionService:
             step = self._registry.resolve(item.step)
             self._validate_dependencies(workflow_dependencies(item),
                                         self._config_service.list_test_items(), self._results)
-            self._control_power(item, item.power_on, enabled=True)
+            power_mode_ready = self._control_power(item, item.power_on, enabled=True)
             self._check_cancelled()
             self._send_serial_commands(item, "BeforeTestCommands")
             completed = False
@@ -366,7 +384,8 @@ class TestExecutionService:
             result = replace(result, metadata={**result.metadata, **sampler.metadata})
             if completed:
                 self._send_serial_commands(item, "AfterTestCommands")
-                self._control_power(item, item.power_off, enabled=False)
+                if power_mode_ready:
+                    self._control_power(item, item.power_off, enabled=False)
         except Exception as exc:
             self._instruments.invalidate(self._instruments.touched, "测试报错或取消")
             failed_result = replace(
@@ -414,36 +433,64 @@ class TestExecutionService:
                 continue
         return sorted(channels)
 
-    def _control_power(self, item: TestItem, control: PowerControl, *, enabled: bool) -> None:
-        if not control.enabled:
-            return
+    def _control_power(self, item: TestItem, control: PowerControl, *, enabled: bool) -> bool:
+        if not control.enabled or not item.power_config_enabled:
+            return True
+        mode = control.mode
+        if enabled and not mode and any(entry.channel == SERIES_POWER_CHANNEL for entry in control.channel_controls):
+            mode = "series"
         try:
             supply = self._instruments.power_supply()
         except Exception as exc:
             logger.warning("测试项 %s 获取电源失败，继续测试: %s", item.item_id, exc)
-            return
+            return not mode
         ready = []
+        if enabled and mode:
+            try:
+                supply.set_power_mode(mode)
+            except Exception as exc:
+                logger.warning("测试项 %s 切换电源模式 %s 失败，继续测试: %s", item.item_id, mode, exc)
+                return False
         for channel in control.channel_controls:
             try:
                 if enabled:
-                    supply.set_voltage(channel.channel, channel.voltage)
+                    if mode != "track" or channel.channel != 2:
+                        supply.set_voltage(channel.channel, channel.voltage)
                     if channel.current is not None:
                         supply.set_current(channel.channel, channel.current)
                 ready.append(channel.channel)
             except Exception as exc:
-                logger.warning("测试项 %s 配置电源 CH%s 失败，继续测试: %s",
-                               item.item_id, channel.channel, exc)
+                logger.warning("测试项 %s 配置电源 %s 失败，继续测试: %s",
+                               item.item_id, POWER_CONTROL_CHANNELS[channel.channel], exc)
+        if mode == "track" and not {1, 2} <= set(ready):
+            ready = [channel for channel in ready if channel not in {1, 2}]
         # 所有选中通道先完成设定，再在同一测试边界依次切换输出。
+        tracking_output_failed = False
         for channel in ready:
+            if tracking_output_failed and channel in {1, 2}:
+                continue
             try:
                 supply.set_output(channel, enabled)
             except Exception as exc:
-                logger.warning("测试项 %s %s电源 CH%s 失败，继续测试: %s",
-                               item.item_id, "开启" if enabled else "关闭", channel, exc)
+                logger.warning("测试项 %s %s电源 %s 失败，继续测试: %s",
+                               item.item_id, "开启" if enabled else "关闭", POWER_CONTROL_CHANNELS[channel], exc)
+                if mode == "track" and channel in {1, 2}:
+                    tracking_output_failed = True
+                    for paired in (1, 2):
+                        try:
+                            supply.set_output(paired, False)
+                        except Exception as rollback_exc:
+                            logger.warning("测试项 %s 关闭跟踪通道 CH%s 失败: %s", item.item_id, paired, rollback_exc)
+        return True
 
     def _invalidate_results_from(self, item: TestItem) -> None:
-        invalid_ids = {item.item_id}
-        invalid_names = {item.name}
+        self.invalidate_results_for_items((item,))
+
+    def invalidate_results_for_items(self, items: Sequence[TestItem]) -> None:
+        invalid_ids = {item.item_id for item in items}
+        invalid_names = {item.name for item in items}
+        if not invalid_ids or not self._results:
+            return
         candidates = self._config_service.list_test_items()
         changed = True
         while changed:

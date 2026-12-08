@@ -196,9 +196,9 @@ class PromptQtTest(unittest.TestCase):
         self.assertEqual(-1, editor.variables.findData("later"))
         title = dialog._fields["dialog_title"]
         title.setText("")
-        title.variables.setCurrentIndex(title.variables.findData("PN"))
+        title.variables.setCurrentIndex(title.variables.findData("SN"))
         title.insert_button.click()
-        self.assertEqual("{PN}", title.text())
+        self.assertEqual("{SN}", title.text())
         saved = dialog.build_workflow()
         self.assertEqual("功率：\n{power}", saved["steps"][1]["message"])
         self.assertTrue(dialog.validate_flow())

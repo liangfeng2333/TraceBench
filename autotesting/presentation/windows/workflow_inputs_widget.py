@@ -7,26 +7,27 @@ from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLineEdit, QToolButton, QWidget, QListWidget, QListWidgetItem, QVBoxLayout
 
 from autotesting.application.workflow_inputs import input_specs, parse_input_text
-from autotesting.domain.models import ConfigurationError
+from autotesting.domain.models import ConfigurationError, POWER_SAMPLE_CHANNELS
 from autotesting.presentation.windows.workflow_controls import TableEditor
 from autotesting.presentation.windows.combo_wheel_guard import ScrollSafeComboBox
 
 
 class ChannelsInput(QWidget):
-    def __init__(self, channels):
-        super().__init__()
+    def __init__(self, channels, parent=None):
+        super().__init__(parent)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.checkboxes = []
-        for channel in (1, 2, 3):
-            checkbox = QCheckBox(f"CH{channel}")
+        for channel, label in POWER_SAMPLE_CHANNELS.items():
+            checkbox = QCheckBox(label)
+            checkbox.setObjectName(f"powerChannel{channel}CheckBox")
             checkbox.setChecked(channel in channels)
             layout.addWidget(checkbox)
             self.checkboxes.append(checkbox)
         layout.addStretch()
 
     def value(self):
-        return [index for index, checkbox in enumerate(self.checkboxes, 1) if checkbox.isChecked()]
+        return [channel for channel, checkbox in zip(POWER_SAMPLE_CHANNELS, self.checkboxes) if checkbox.isChecked()]
 
 
 class ReferencesInput(QWidget):
@@ -125,7 +126,8 @@ class WorkflowInputsWidget(QWidget):
                     editor.addItem(f"无效值：{value}", value)
                     index = editor.count() - 1
                 editor.setCurrentIndex(index)
-            elif spec.get("control") == "channels" and isinstance(value, list) and all(type(v) is int and v in (1, 2, 3) for v in value):
+            elif spec.get("control") == "channels" and isinstance(value, list) and all(
+                    type(v) is int and v in POWER_SAMPLE_CHANNELS for v in value):
                 editor = ChannelsInput(value)
             elif spec["type"] == "boolean" and type(value) is bool:
                 editor = QCheckBox()

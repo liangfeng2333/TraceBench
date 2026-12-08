@@ -21,16 +21,22 @@ from autotesting.application.workflow_schema import ACTIONS, LOOP_ACTIONS, SPECI
 from autotesting.application.workflow_serial_frame import compile_frame
 from autotesting.application.workflow_spectrum import execute_spectrum, spectrum_outputs, validate_spectrum_values
 from autotesting.application.workflow_text import (
-    RUNTIME_TEXT_DEFAULTS, runtime_text_values, validate_filename_template,
-    validate_message_template, render_message_template,
+    runtime_text_values, validate_filename_template, validate_message_template,
+    render_message_template, workflow_runtime_text_defaults,
 )
 from autotesting.application.workflow_inputs import resolve_inputs
 from autotesting.application.workflow_primitives import primitive_action, bounds
 from autotesting.application.workflow_instruments import INSTRUMENT_STEPS, READINGS, execute_instrument
+from autotesting.application.workflow_noise_figure import (
+    NOISE_FIGURE_ACTION, NOISE_FIGURE_OUTPUTS, execute_noise_figure, noise_figure_plan,
+)
 from autotesting.application.workflow_tables import table_rows, table_spec
 from autotesting.application.workflow_modules import (bindings, module_item, module_step, parameter_mapping,
     resolve_parameters, validate_parameter_types, walk_nodes, workflow_dependencies, workflow_columns)
-from autotesting.domain.models import ConfigurationError, TestItem, parse_serial_commands
+from autotesting.domain.models import (
+    ConfigurationError, POWER_CONTROL_CHANNELS, POWER_MODES, POWER_SAMPLE_CHANNEL_LABELS,
+    TRACK_POWER_CHANNEL, TestItem, parse_serial_commands,
+)
 from autotesting.domain.test_results import MeasurementPoint, TestStatus
 
 
@@ -71,7 +77,8 @@ def validate_workflow(workflow, input_values=None, scopes=None):
     root_modules = {}
     record_keys = set()
     power_points = set()
-    runtime_values = {"analyzerOffset": 0, "frontAttenuation": 0, "measurementDelay": 0, **RUNTIME_TEXT_DEFAULTS}
+    runtime_values = {"analyzerOffset": 0, "frontAttenuation": 0, "measurementDelay": 0,
+                      **workflow_runtime_text_defaults(workflow, inputs)}
     if set(runtime_values) & (set(inputs) | set(variables)):
         raise WorkflowValidationError("", "内置运行参数为只读，输入和初始变量不能与其重名")
     initial_values = {**runtime_values, **inputs, **variables}
@@ -165,6 +172,9 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                 if kind == "prompt":
                     validate_message_template(node["dialog_title"], known)
                     validate_message_template(node["message"], known)
+                if (kind == "power_measure" and node["channel"] == TRACK_POWER_CHANNEL
+                        and node["measurement"] in {"voltage", "current"}):
+                    raise ConfigurationError("跟踪总功耗通道只能测量功率，电压和电流请分别选择 CH1 或 CH2")
                 if kind == "power_sample":
                     point = node["point"].strip()
                     if not point or len(point) > 100:
@@ -182,6 +192,7 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                         known[target] = ValueType("list")
                 if kind == "result" and type(node.get("show_primary", False)) is not bool:
                     raise ConfigurationError("同时显示主结果列必须为开关值")
+                outputs = {}
                 if kind in SPECIAL_INSTRUMENT_ACTIONS:
                     constants = {key: info.constant for key, info in expressions.items() if info.constant is not UNKNOWN}
                     constants.update({field.key: node[field.key] for field in spec.fields if field.kind in {"text", "directory"}})
@@ -191,9 +202,13 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                     if "prefix" in node:
                         validate_filename_template(node["prefix"], known)
                     outputs = spectrum_outputs(node)
+                elif kind == NOISE_FIGURE_ACTION:
+                    noise_figure_plan(node, inputs)
+                    outputs = dict.fromkeys(NOISE_FIGURE_OUTPUTS, "list")
+                if outputs:
                     names = [node[key] for key in outputs]
                     if len(names) != len(set(names)):
-                        raise ConfigurationError("频率和电平需要独立的结果变量")
+                        raise ConfigurationError("每个采集结果需要独立的结果变量")
                     for key, output_type in outputs.items():
                         name = node[key]
                         if name in {*inputs, *runtime_values}:
@@ -225,7 +240,7 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                 if kind == "statistic_input":
                     if inputs.get(node["parameter"]) not in {"maximum", "minimum", "average", "range", "sum"}:
                         raise ConfigurationError("统计方式输入参数无效")
-                if kind in {"sample", "result"}:
+                if kind in {"sample", "result"} or kind == NOISE_FIGURE_ACTION and "parameters" in node:
                     if kind=="sample" and node["display"] in {"column","points"}:
                         if node["column_key"] in record_keys:raise ConfigurationError("结果列编号不能重复")
                         record_keys.add(node["column_key"])
@@ -241,7 +256,7 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                                (part.id for part in ast.walk(Expression(source, known).node) if isinstance(part, ast.Name) and part.id not in FUNCTIONS)):
                         params = resolve_parameters(mapping, initial_values)
                         # 逐点门限由参数校验动作检查数量和方向。
-                        if not isinstance(params.get("idealValue"), list) or kind == "result":
+                        if not isinstance(params.get("idealValue"), list) or kind != "sample":
                             bounds(params)
                 if kind == "append":
                     require_type(known[node["target"]], "list")
@@ -381,12 +396,15 @@ def workflow_scope(workflow, selected_path):
     """为未完成的编辑草稿提供光标处变量；最终合法性仍由完整校验决定。"""
     known = {"analyzerOffset": ValueType("number"), "frontAttenuation": ValueType("number"),
              "measurementDelay": ValueType("number")}
-    known.update({key: ValueType("text") for key in RUNTIME_TEXT_DEFAULTS})
+    input_types = {}
     try:
-        known.update({key: value_type(value) for key, value in resolve_inputs(workflow).items()})
-        known.update({spec["name"]:ValueType("data") for spec in workflow.get("inputs",[]) if spec["type"]=="table"})
+        input_types = {key: value_type(value) for key, value in resolve_inputs(workflow).items()}
+        input_types.update({spec["name"]: ValueType("data") for spec in workflow.get("inputs", [])
+                            if spec["type"] == "table"})
     except ConfigurationError:
         pass
+    known.update({key: ValueType("text") for key in workflow_runtime_text_defaults(workflow, input_types)})
+    known.update(input_types)
     for key, value in workflow.get("variables", {}).items():
         try:
             known[key] = value_type(value)
@@ -426,6 +444,9 @@ def workflow_scope(workflow, selected_path):
             elif kind in SPECIAL_INSTRUMENT_ACTIONS:
                 for key, output_type in spectrum_outputs(node).items():
                     symbols[node.get(key, key)] = ValueType(output_type)
+            elif kind == NOISE_FIGURE_ACTION:
+                for key in NOISE_FIGURE_OUTPUTS:
+                    symbols[node.get(key, key)] = ValueType("list")
             elif kind == "set":
                 try:
                     info = Expression(node.get("expression", ""), symbols).infer(symbols).variable()
@@ -505,9 +526,10 @@ class WorkflowTestStep:
                     metadata={**source.metadata, **runner.metadata})
             if "WorkflowMethod" in item.parameters:
                 result = replace(result, metadata={**result.metadata, "workflow_method": deepcopy(item.parameters["WorkflowMethod"])})
-            summary = runner.collected_metadata.get("power_sample_summary")
-            if summary:
-                result = replace(result, message=f"{result.message}；{summary}")
+            summaries = [runner.collected_metadata[key] for key in ("power_sample_summary", "nf_summary")
+                         if key in runner.collected_metadata]
+            if summaries:
+                result = replace(result, message="；".join((result.message, *summaries)))
             if runner.failures:
                 details = [message for message in runner.failures[:8] if message not in result.message]
                 result = replace(result, status=TestStatus.FAILED,
@@ -531,10 +553,13 @@ class _WorkflowRunner:
         self.context = context
         self.item = item
         self.inputs = resolve_inputs(workflow, input_values)
+        text_values = runtime_text_values(item, context.pn, context.run_started_at)
+        if "SN" not in workflow_runtime_text_defaults(workflow, self.inputs):
+            text_values.pop("SN")
         self.variables = {"analyzerOffset": context.analyzer_amplitude_offset_db,
             "frontAttenuation": context.front_attenuation_db,
             "measurementDelay": context.measurement_delay_seconds,
-            **runtime_text_values(item, context.pn, context.run_started_at),
+            **text_values,
             **deepcopy(self.inputs), **deepcopy(workflow.get("variables", {}))}
         self.started = time.monotonic()
         self.deadline = self.started + workflow.get("timeout_seconds", 600)
@@ -719,6 +744,8 @@ class _WorkflowRunner:
             execute_instrument(self, node, record)
         elif kind in SPECIAL_INSTRUMENT_ACTIONS:
             execute_spectrum(self, node, record)
+        elif kind == NOISE_FIGURE_ACTION:
+            execute_noise_figure(self, node, record)
         elif kind == "power_sample":
             self.sample_power(node, path, record)
         elif kind == "validate_parameters":
@@ -855,7 +882,8 @@ class _WorkflowRunner:
         record["detail"] = f"{point}：{valid} 轮有效，{int(count) - valid} 轮无效"
         if errors:
             record["status"] = "warning"
-            record["detail"] += "；" + "；".join(f"CH{channel}: {error}" for channel, error in errors.items())
+            record["detail"] += "；" + "；".join(f"{POWER_SAMPLE_CHANNEL_LABELS[channel]}: {error}"
+                                                for channel, error in errors.items())
             logger.warning("功耗采样 %s: %s", self.item.item_id, record["detail"])
 
     def execute_module(self, node, record):
@@ -1024,18 +1052,26 @@ class _WorkflowRunner:
         if kind == "power_measure":
             supply = self.power_supply(record, reading=True)
             mode = node["measurement"]
+            if node["channel"] == TRACK_POWER_CHANNEL and mode != "power":
+                raise ConfigurationError("跟踪总功耗通道只能测量功率")
             value = getattr(supply, "measure_" + mode)(node["channel"])
             self.capture(node, path, record, value, {"power": "W", "voltage": "V", "current": "A"}[mode])
             return
         # 电源控制与项目基本信息中的电源动作保持同一容错规则。
-        value = self.number(node, "value") if kind == "power_voltage" else None
+        value = self.number(node, "value") if kind in {"power_voltage", "power_current"} else None
         try:
             supply = self.context.require_power_supply()
+            if kind == "power_mode":
+                supply.set_power_mode(node["mode"])
+                record["detail"] = POWER_MODES[node["mode"]]
+                return
             if kind == "power_voltage":
                 supply.set_voltage(node["channel"], value)
+            elif kind == "power_current":
+                supply.set_current(node["channel"], value)
             else:
                 supply.set_output(node["channel"], node["enabled"])
-            record["detail"] = f"CH{node['channel']}"
+            record["detail"] = POWER_CONTROL_CHANNELS[node["channel"]]
         except Exception as exc:
             record.update(status="warning", detail=f"电源操作失败，继续测试: {exc}")
             logger.warning(record["detail"])

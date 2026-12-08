@@ -4,7 +4,7 @@ from copy import deepcopy
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
 
 from autotesting.application.ports import ConfigRepository
 from autotesting.domain.models import ConfigurationError, ProjectConfig, TestItem
@@ -71,11 +71,17 @@ class ConfigService:
     def load(
         self, path: Path, validator: Optional[Callable[[ProjectConfig], None]] = None,
     ) -> Optional[ProjectConfig]:
+        return self.apply_load(path, self.prepare_load(path, validator))
+
+    def prepare_load(
+        self, path: Path, validator: Optional[Callable[[ProjectConfig], None]] = None,
+    ) -> Tuple[ProjectConfig, ...]:
+        """读取和校验项目库，供后台准备配置。"""
         repository_load_all = getattr(self._repository, "load_all", None)
         if callable(repository_load_all):
-            configs = list(repository_load_all(Path(path)))
+            configs = tuple(repository_load_all(Path(path)))
         else:
-            configs = [self._repository.load(Path(path))]
+            configs = (self._repository.load(Path(path)),)
         names = [config.project.name for config in configs]
         duplicates = sorted({name for name in names if names.count(name) > 1})
         if duplicates:
@@ -83,8 +89,15 @@ class ConfigService:
         if validator is not None:
             for config in configs:
                 validator(config)
-        self._configs = configs
-        self._active_config_index = 0 if configs else -1
+        return configs
+
+    def apply_load(
+        self, path: Path, configs: Tuple[ProjectConfig, ...], active_index: int = 0,
+    ) -> Optional[ProjectConfig]:
+        if configs and not 0 <= active_index < len(configs):
+            raise ConfigurationError(f"配置序号超出范围: {active_index}")
+        self._configs = list(configs)
+        self._active_config_index = active_index if configs else -1
         self._path = Path(path)
         return self.config if configs else None
 
@@ -202,17 +215,32 @@ class ConfigService:
         destination = Path(path) if path is not None else self._path
         if destination is None:
             raise ConfigurationError("首次保存时必须指定配置文件路径")
-        repository_save_all = getattr(self._repository, "save_all", None)
-        if callable(repository_save_all):
-            repository_save_all(destination, self._configs)
-        else:
-            if len(self._configs) != 1:
-                raise ConfigurationError("当前配置仓储不支持保存多个项目")
-            self._repository.save(destination, self.config)
+        self._store_configs(destination, self._configs)
         self._path = destination
         return destination
 
-    def export(self, path: Path, *, all_projects: bool = False) -> int:
+    def store_current_replacement(self, config: ProjectConfig) -> None:
+        """Persist the candidate library before publishing its active project in memory."""
+        if self._path is None:
+            raise ConfigurationError("尚未加载配置文件")
+        updated = list(self._configs)
+        updated[self.active_config_index] = config
+        self._store_configs(self._path, updated)
+
+    def _store_configs(self, destination, configs):
+        repository_save_all = getattr(self._repository, "save_all", None)
+        if callable(repository_save_all):
+            repository_save_all(destination, configs)
+        elif len(configs) == 1:
+            self._repository.save(destination, configs[0])
+        else:
+            raise ConfigurationError("当前配置仓储不支持保存多个项目")
+
+    def export(
+        self, path: Path, *, all_projects: bool = False,
+        project_names: Optional[Iterable[str]] = None,
+        validator: Optional[Callable[[ProjectConfig], None]] = None,
+    ) -> int:
         """导出独立副本，保留当前来源路径、活动项目和所有方法快照。"""
         if not self._configs:
             raise ConfigurationError("尚未加载项目配置")
@@ -220,7 +248,19 @@ class ConfigService:
         if self._path is not None and (destination.resolve() == self._path.resolve() or (
                 destination.exists() and self._path.exists() and destination.samefile(self._path))):
             raise ConfigurationError("导出文件不能覆盖当前项目源文件，请选择其他文件；修改源文件请使用编辑项目配置")
-        configs = self.configs if all_projects else (self.config,)
+        if project_names is None:
+            configs = self.configs if all_projects else (self.config,)
+        else:
+            names = set(project_names)
+            if not names:
+                raise ConfigurationError("请选择要导出的项目配置")
+            unknown = names - set(self.project_names)
+            if unknown:
+                raise ConfigurationError(f"项目不存在: {'、'.join(sorted(unknown))}")
+            configs = tuple(config for config in self._configs if config.project.name in names)
+        if validator is not None:
+            for config in configs:
+                validator(config)
         repository_save_all = getattr(self._repository, "save_all", None)
         if callable(repository_save_all):
             repository_save_all(destination, configs)

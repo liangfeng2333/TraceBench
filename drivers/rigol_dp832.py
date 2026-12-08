@@ -2,6 +2,7 @@
 
 from typing import Dict, Optional, Tuple
 
+from autotesting.domain.models import TRACK_POWER_CHANNEL
 from drivers.pyvisa_connector import VisaResource
 from drivers.scpi_instrument import (
     InstrumentDriverError,
@@ -65,8 +66,45 @@ class RigolDP832(ScpiInstrument):
         self.write(f"OUTP CH{channel_number},{'ON' if enabled else 'OFF'}")
 
     def is_output_enabled(self, channel: int) -> bool:
+        if channel == TRACK_POWER_CHANNEL:
+            with self._io_lock:
+                self._require_tracking()
+                return self.is_output_enabled(1) or self.is_output_enabled(2)
         channel_number = self._validate_channel(channel)
         return parse_boolean(self.query(f"OUTP? CH{channel_number}"))
+
+    def _tracking_state(self) -> Tuple[bool, bool]:
+        return (parse_boolean(self.query("OUTP:TRAC? CH1")),
+                parse_boolean(self.query("OUTP:TRAC? CH2")))
+
+    def _require_tracking(self) -> None:
+        if not any(self._tracking_state()):
+            raise InstrumentDriverError("DP832 当前未启用 CH1/CH2 跟踪")
+
+    def set_power_mode(self, mode: str) -> None:
+        if mode not in {"independent", "track"}:
+            raise InstrumentDriverError("DP832 支持独立或跟踪模式")
+        tracking = mode == "track"
+        with self._io_lock:
+            requested = (tracking, tracking)
+            states = self._tracking_state()
+            sync_mode = not tracking or self.query("SYST:TRACKM?").strip().upper() == "SYNC"
+            sync_output = tracking and parse_boolean(self.query("SYST:ONOFFS?"))
+            if states == requested and sync_mode and not sync_output:
+                return
+            self.set_output(1, False)
+            self.set_output(2, False)
+            if tracking and not sync_mode:
+                self.write("SYST:TRACKM SYNC")
+            if sync_output:
+                self.write("SYST:ONOFFS OFF")
+            if states != requested:
+                for channel in (1, 2):
+                    self.write(f"OUTP:TRAC CH{channel},{'ON' if tracking else 'OFF'}")
+            if (self._tracking_state() != requested or (tracking and (
+                    self.query("SYST:TRACKM?").strip().upper() != "SYNC"
+                    or parse_boolean(self.query("SYST:ONOFFS?"))))):
+                raise InstrumentDriverError("DP832 未切换到所请求的跟踪状态")
 
     def measure_voltage(self, channel: int) -> float:
         channel_number = self._validate_channel(channel)
@@ -77,6 +115,10 @@ class RigolDP832(ScpiInstrument):
         return self.query_float(f"MEAS:CURR? CH{channel_number}")
 
     def measure_power(self, channel: int) -> float:
+        if channel == TRACK_POWER_CHANNEL:
+            with self._io_lock:
+                self._require_tracking()
+                return self.measure_power(1) + self.measure_power(2)
         channel_number = self._validate_channel(channel)
         return self.query_float(f"MEAS:POWE? CH{channel_number}")
 

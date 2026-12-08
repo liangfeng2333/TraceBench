@@ -68,7 +68,7 @@
          <item row="0" column="0">
           <widget class="QLabel" name="label">
            <property name="text">
-            <string>PN</string>
+            <string>SN</string>
            </property>
           </widget>
          </item>
@@ -383,7 +383,7 @@
          <item row="1" column="3">
           <widget class="QCheckBox" name="checkBox">
            <property name="text">
-            <string>PN自增</string>
+            <string>SN 自增</string>
            </property>
           </widget>
          </item>
@@ -632,7 +632,7 @@
          <item>
           <widget class="QPushButton" name="getCurve">
            <property name="toolTip">
-            <string>选中结果单元格后生成曲线，支持多个 PN 对比、插值和平滑拟合；按 Ctrl 可多选</string>
+            <string>选中结果单元格后生成曲线，支持多个 SN 对比、插值和平滑拟合；按 Ctrl 可多选</string>
            </property>
            <property name="text">
             <string>生成曲线</string>
@@ -646,6 +646,19 @@
           <widget class="QPushButton" name="pushButton_13">
            <property name="text">
             <string>导出结果</string>
+           </property>
+           <property name="autoDefault">
+            <bool>false</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="exportReportButton">
+           <property name="toolTip">
+            <string>按所选 SN 导出 Word 测试报告</string>
+           </property>
+           <property name="text">
+            <string>导出报告</string>
            </property>
            <property name="autoDefault">
             <bool>false</bool>
@@ -732,16 +745,6 @@
            <number>8</number>
           </property>
           <item>
-           <widget class="QLabel" name="quickTestTitle">
-            <property name="text">
-             <string>独立测试</string>
-            </property>
-            <property name="uiRole" stdset="0">
-             <string notr="true">section</string>
-            </property>
-           </widget>
-          </item>
-          <item>
            <widget class="QPushButton" name="pushButton_4">
             <property name="text">
              <string>B1</string>
@@ -815,7 +818,7 @@
    </layout>
   </widget>
   <property name="windowTitle">
-   <string>射频自动化测试</string>
+   <string>TraceBench</string>
   </property>
   <widget class="QMenuBar" name="menubar">
    <property name="geometry">
@@ -836,10 +839,6 @@
     <property name="title">
      <string>文件</string>
     </property>
-    <addaction name="actiondaoru" />
-    <addaction name="actionExportConfig" />
-    <addaction name="actionExportAllConfigs" />
-    <addaction name="separator" />
     <addaction name="actionNewConfig" />
     <addaction name="actionEditConfig" />
     <addaction name="separator" />
@@ -868,19 +867,6 @@
    <addaction name="menuWindow" />
   </widget>
   <widget class="QStatusBar" name="statusbar" />
-  <action name="actiondaoru1">
-   <property name="text">
-    <string>daoru1</string>
-   </property>
-  </action>
-  <action name="actiondaoru">
-   <property name="text">
-    <string>导入项目配置...</string>
-   </property>
-   <property name="toolTip">
-    <string>将外部 YAML 中的项目合并到本机固定的 projects.yaml，不改动导入源文件</string>
-   </property>
-  </action>
   <action name="actionproj">
    <property name="text">
     <string>选择项目</string>
@@ -900,22 +886,6 @@
    </property>
    <property name="toolTip">
     <string>以当前项目为模板，在本机项目库 projects.yaml 中新增一个项目</string>
-   </property>
-  </action>
-  <action name="actionExportConfig">
-   <property name="text">
-    <string>导出当前项目配置...</string>
-   </property>
-   <property name="toolTip">
-    <string>导出当前项目及完整流程快照，不改变当前文件和方法库</string>
-   </property>
-  </action>
-  <action name="actionExportAllConfigs">
-   <property name="text">
-    <string>导出全部项目配置...</string>
-   </property>
-   <property name="toolTip">
-    <string>将本机项目库中的全部项目导出为一个 YAML 副本</string>
    </property>
   </action>
   <action name="actionManageProjects">
@@ -974,7 +944,7 @@
     <string>测试选中单元格</string>
    </property>
    <property name="toolTip">
-    <string>按当前选中单元格的 PN 管号执行该列所属测试项；多结果测试项会更新对应的全部结果列。</string>
+    <string>按当前选中单元格的 SN 序列号执行该列所属测试项；多结果测试项会更新对应的全部结果列。</string>
    </property>
   </action>
   <action name="actionButtonResult">

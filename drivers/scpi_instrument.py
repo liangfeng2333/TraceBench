@@ -13,6 +13,10 @@ class InstrumentDriverError(RuntimeError):
     """仪器身份、参数或 SCPI 通信错误。"""
 
 
+class NoiseFigureCalibrationInvalid(InstrumentDriverError):
+    """当前接收链路的噪声系数校准已失效。"""
+
+
 class PhaseNoiseDataNotReady(InstrumentDriverError):
     """仪器确认了查询，但相噪迹线暂未给出有效读数。"""
 

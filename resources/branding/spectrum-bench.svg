@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>TraceBench</title>
+  <desc>深蓝色仪表刻度上，青蓝色频谱峰连接至薄荷绿勾形。</desc>
+  <defs>
+    <linearGradient id="face" x1="12" y1="12" x2="233" y2="244" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#20385F"/>
+      <stop offset="1" stop-color="#101B32"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#face)"/>
+  <rect x="13.5" y="13.5" width="229" height="229" rx="52.5" fill="none" stroke="#7897C8" stroke-width="3" opacity=".27"/>
+  <path d="M52 72H204 M52 112H204 M52 152H204 M52 192H204 M52 72V192 M90 72V192 M128 72V192 M166 72V192 M204 72V192"
+        fill="none" stroke="#A4C0E5" stroke-width="2" opacity=".20"/>
+  <path d="M51 155L73 149L93 159L119 77L145 149"
+        fill="none" stroke="#59C8FF" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M145 149L166 171L207 122"
+        fill="none" stroke="#75F3C7" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

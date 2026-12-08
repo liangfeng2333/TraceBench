@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (
 
 from autotesting.application.workflow_schema import LOOP_ACTIONS, ACTIONS, action_summary, empty_workflow, expression_kind, new_action, spectrum_field_active
 from autotesting.application.workflow_test_step import WorkflowValidationError, validate_workflow, workflow_scope
+from autotesting.application.workflow_text import workflow_runtime_text_defaults
+from autotesting.application.workflow_noise_figure import NOISE_FIGURE_ACTION, NOISE_FIGURE_OUTPUTS
 from autotesting.application.workflow_inputs import INPUT_TYPES, input_specs
 from autotesting.presentation.windows.workflow_expression_edit import expression_widget
 from autotesting.presentation.windows.workflow_serial_frame_editor import SerialFrameEditor
@@ -439,13 +441,17 @@ class WorkflowEditorDialog(QDialog):
         labels.update({"analyzerOffset":"主窗口后级衰减补偿", "frontAttenuation":"主窗口前级衰减补偿",
                        "measurementDelay":"额外测量延时"})
         labels.update({"timestamp":"测试项开始时间", "date":"测试项开始日期", "time":"测试项开始时分秒",
-                       "PN":"当前 PN 管号", "item_id":"测试项 ID", "item_name":"测试项名称"})
+                       "PN":"当前序列号（旧版变量 PN）", "item_id":"测试项 ID", "item_name":"测试项名称"})
+        if "SN" in workflow_runtime_text_defaults(draft, inputs):
+            labels["SN"] = "当前序列号（SN）"
         for entry in self._items.values():
             source = getattr(entry, "node", None)
             if not source: continue
             title = source.get("title") or ACTIONS[source["action"]].label
             if "target" in source: labels[source["target"]] = title + " · 结果"
             if "frequency_target" in source: labels[source["frequency_target"]] = title + " · 频率（Hz）"
+            if source["action"] == NOISE_FIGURE_ACTION:
+                labels.update({source[key]: f"{title} · {label}" for key, label in NOISE_FIGURE_OUTPUTS.items() if key in source})
             if "variable" in source:
                 labels[source["variable"]] = title + " · 当前次数 / 扫描值"
                 if source["action"] == "for_table":
@@ -470,7 +476,7 @@ class WorkflowEditorDialog(QDialog):
                 widget = MessageTemplateEditor(value, symbols, labels, multiline=field.key == "message")
             elif field.key == "condition":
                 widget = ConditionEditor(str(value), symbols, labels, inputs)
-            elif field.key == "parameters" and node["action"] in {"sample", "result"}:
+            elif field.key == "parameters" and node["action"] in {"sample", "result", NOISE_FIGURE_ACTION}:
                 widget = RuleEditor(value, symbols, labels, inputs)
             elif field.key == "parameters" and node["action"] == "collect":
                 widget = DependencyEditor(value, symbols, labels, inputs, self.references, node["kind"]=="power")
@@ -480,7 +486,8 @@ class WorkflowEditorDialog(QDialog):
                 widget = ValueEditor([value] if type(value) is int else value, symbols, labels, inputs,
                                      expected="list", storage="binding")
             elif field.kind == "expression":
-                widget = ValueEditor(str(value), symbols, labels, inputs,
+                sources = {key: info for key, info in symbols.items() if key in inputs} if node["action"] == NOISE_FIGURE_ACTION else symbols
+                widget = ValueEditor(str(value), sources, labels, inputs,
                     expected=expression_kind(node["action"],field.key), unit=field.unit)
             elif field.kind == "bool":
                 widget = ValueEditor(value, symbols, labels, inputs, expected="boolean", storage="boolean")
@@ -609,6 +616,8 @@ class WorkflowEditorDialog(QDialog):
             title=source.get("title") or ACTIONS[source["action"]].label
             if "target" in source:labels[source["target"]]=title+"的结果"
             if "frequency_target" in source:labels[source["frequency_target"]]=title+"的频率"
+            if source["action"] == NOISE_FIGURE_ACTION:
+                labels.update({source[key]: f"{title} · {label}" for key, label in NOISE_FIGURE_OUTPUTS.items() if key in source})
             if "variable" in source:
                 labels[source["variable"]]="当前次数" if source["action"]=="repeat" else "当前行" if source["action"]=="for_table" else "当前扫描值"
                 if source["action"]=="for_table":
@@ -860,8 +869,12 @@ class WorkflowEditorDialog(QDialog):
             if "enabled" in added: added["enabled"]=False
         before = self._step_state()
         identifier=uuid4().hex[:10]
-        if "target" in added: added["target"]="value_"+identifier
-        if "frequency_target" in added: added["frequency_target"]="frequency_"+identifier
+        if kind == NOISE_FIGURE_ACTION:
+            for field in NOISE_FIGURE_OUTPUTS:
+                added[field] = added[field] + "_" + identifier
+        else:
+            if "target" in added: added["target"]="value_"+identifier
+            if "frequency_target" in added: added["frequency_target"]="frequency_"+identifier
         if "column_key" in added: added["column_key"]="column_"+identifier
         if "variable" in added: added["variable"]="index_"+identifier
         if kind=="append":

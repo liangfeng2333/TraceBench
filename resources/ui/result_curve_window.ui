@@ -143,7 +143,7 @@
        <item>
         <widget class="QLabel" name="pnLabel">
          <property name="text">
-          <string>PN 曲线</string>
+          <string>SN 曲线</string>
          </property>
          <property name="uiRole" stdset="0">
           <string notr="true">section</string>

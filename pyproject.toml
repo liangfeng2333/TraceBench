@@ -5,8 +5,8 @@ build-backend = "setuptools.build_meta"
 [project]
 license = {file = "LICENSE"}
 name = "autotesting"
-version = "1.2.0"
-description = "射频设备自动化测试桌面应用"
+version = "1.3.0"
+description = "TraceBench 射频设备自动化测试桌面应用"
 requires-python = ">=3.10"
 dependencies = [
     "PySide6>=6.5,<7",
@@ -24,3 +24,4 @@ include = ["autotesting*", "drivers*"]
 [tool.setuptools.package-data]
 "autotesting.application" = ["templates/*.yaml"]
 "autotesting" = ["defaults/*.yaml"]
+

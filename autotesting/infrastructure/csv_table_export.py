@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 def export_table_csv(path, columns):
-    """导出 PN 和所有结果列，返回数据行数；保留单元格显示文本。"""
+    """导出 SN 和所有结果列，返回数据行数；保留单元格显示文本。"""
     destination = Path(path)
     if destination.suffix.lower() != ".csv":
         raise ValueError("导出文件的扩展名必须是 .csv")
@@ -22,7 +22,7 @@ def export_table_csv(path, columns):
         ) as handle:
             temporary_name = handle.name
             writer = csv.writer(handle)
-            writer.writerow(["PN", *(column["name"] for column in columns)])
+            writer.writerow(["SN", *(column["name"] for column in columns)])
             for row, pn in enumerate(row_names):
                 writer.writerow([pn, *(column["values"][row] for column in columns)])
         os.replace(temporary_name, destination)

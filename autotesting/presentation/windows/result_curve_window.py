@@ -1,4 +1,4 @@
-"""按测试项对比多个 PN 的选区结果，提供显示用插值和拟合。"""
+"""按测试项对比多个 SN 的选区结果，提供显示用插值和拟合。"""
 
 from pathlib import Path
 
@@ -28,11 +28,11 @@ class ResultCurveDialog(QDialog):
         self.ui.splitter.setSizes([175, 900])
         self.ui.pnPanel.setMaximumWidth(250)
         self.pn_search = QLineEdit()
-        self.pn_search.setPlaceholderText("筛选 PN 列表…")
+        self.pn_search.setPlaceholderText("筛选 SN 列表…")
         self.pn_search.setClearButtonEnabled(True)
         self.ui.pnLayout.insertWidget(1, self.pn_search)
         self.pn_search.textChanged.connect(self._filter_pns)
-        self.ui.summaryLabel.setText(f"{len(data.curves)} 个 PN · {len(data.labels)} 个测试项 · 选区结果快照")
+        self.ui.summaryLabel.setText(f"{len(data.curves)} 个 SN · {len(data.labels)} 个测试项 · 选区结果快照")
         self.processing = CurveProcessingParameters(self.ui, self)
         units = dict.fromkeys(value.unit for curve in data.curves for value in curve.values if value is not None)
         for unit in units:
@@ -66,7 +66,7 @@ class ResultCurveDialog(QDialog):
         layout = QVBoxLayout(self.ui.chartContainer)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.view)
-        self.empty_state = EmptyState(self.view.viewport(), "暂无可显示的曲线", "勾选左侧 PN，或切换到对应的结果单位。")
+        self.empty_state = EmptyState(self.view.viewport(), "暂无可显示的曲线", "勾选左侧 SN，或切换到对应的结果单位。")
         self.cursor_readout = QLabel("悬停曲线查看读数；单击图例隐藏曲线，通过左侧勾选重新显示。")
         set_role(self.cursor_readout, "muted")
         self.ui.rootLayout.insertWidget(self.ui.rootLayout.count() - 1, self.cursor_readout)
@@ -128,7 +128,7 @@ class ResultCurveDialog(QDialog):
         label = self.data.labels[index] if original else f"{self.data.labels[index]} 附近（处理曲线）"
         unit = self.ui.unitCombo.currentData()
         self.cursor_readout.setText(f"{pn} · {label} · {point.y():.10g} {unit}")
-        QToolTip.showText(QCursor.pos(), f"PN：{pn}\n测试项：{label}\n结果：{point.y():.10g} {unit}", self.view)
+        QToolTip.showText(QCursor.pos(), f"SN：{pn}\n测试项：{label}\n结果：{point.y():.10g} {unit}", self.view)
 
     def redraw(self, *_):
         method, unit = self.processing.method, self.ui.unitCombo.currentData()
@@ -178,9 +178,9 @@ class ResultCurveDialog(QDialog):
             self.y_axis.setRange(0, 1)
         self.chart.legend().setVisible(bool(all_points))
         self.empty_state.show_message(not all_points)
-        notes = [f"显示 {visible} 条 PN 曲线", f"跳过 {self.data.skipped} 个空值或无效值"]
+        notes = [f"显示 {visible} 条 SN 曲线", f"跳过 {self.data.skipped} 个空值或无效值"]
         if not all_points:
-            notes.append("当前没有可显示的数据，请勾选 PN 或切换单位")
+            notes.append("当前没有可显示的数据，请勾选 SN 或切换单位")
         if reduced:
             notes.append("部分连续数据段点数不足，已自动降低拟合阶数")
         if method == "spline":
