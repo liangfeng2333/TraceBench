@@ -26,7 +26,7 @@ from autotesting.application.noise_figure import NoiseFigureService
 from autotesting.application.workflow_modules import walk_nodes, workflow_dependencies
 from autotesting.application.ports import SerialCommandSender, WorkflowPrompt
 from autotesting.domain.models import (
-    ConfigurationError, POWER_CONTROL_CHANNELS, SERIES_POWER_CHANNEL, PowerControl,
+    ConfigurationError, PARALLEL_POWER_CHANNEL, POWER_CONTROL_CHANNELS, PowerControl,
     ProjectConfig, TestItem, parse_serial_commands,
 )
 from autotesting.domain.test_results import TestResult, TestStatus
@@ -437,8 +437,8 @@ class TestExecutionService:
         if not control.enabled or not item.power_config_enabled:
             return True
         mode = control.mode
-        if enabled and not mode and any(entry.channel == SERIES_POWER_CHANNEL for entry in control.channel_controls):
-            mode = "series"
+        if enabled and not mode and any(entry.channel == PARALLEL_POWER_CHANNEL for entry in control.channel_controls):
+            mode = "parallel"
         try:
             supply = self._instruments.power_supply()
         except Exception as exc:

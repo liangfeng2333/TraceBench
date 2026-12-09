@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 
 from autotesting.domain.models import (
     ConfigurationError, POWER_CONTROL_CHANNELS, POWER_MODES, POWER_SETTING_KEYS,
-    SERIES_POWER_CHANNEL, PowerControl, TestItem,
+    PARALLEL_POWER_CHANNEL, PowerControl, TestItem,
     validate_power_settings,
 )
 from autotesting.presentation.windows.power_control_widget import PowerControlWidget
@@ -62,7 +62,7 @@ class PowerSettingsDialog(QDialog):
 
     def _select_mode_channels(self):
         mode = self.mode.currentData()
-        if mode == "series":
+        if mode == "parallel":
             self.on.checkboxes[0].setChecked(False)
             self.on.checkboxes[1].setChecked(False)
             self.on.checkboxes[3].setChecked(True)
@@ -79,9 +79,9 @@ class PowerSettingsDialog(QDialog):
 
     def _update_mode_controls(self):
         mode = self.mode.currentData()
-        self.on.checkboxes[0].setEnabled(mode not in {"track", "series"})
-        self.on.checkboxes[1].setEnabled(mode not in {"track", "series"})
-        self.on.checkboxes[3].setEnabled(mode not in {"independent", "track", "series"})
+        self.on.checkboxes[0].setEnabled(mode not in {"track", "parallel"})
+        self.on.checkboxes[1].setEnabled(mode not in {"track", "parallel"})
+        self.on.checkboxes[3].setEnabled(not mode)
         self.on.voltage_edits[1].setReadOnly(mode == "track")
         self._mirror_tracking_voltage()
 
@@ -240,7 +240,7 @@ class ProjectPowerSettingsDialog(QDialog):
         before = "；".join(f"{POWER_CONTROL_CHANNELS[c.channel]} {c.voltage:g} V / " +
                            (f"{c.current:g} A" if c.current is not None else "保持") for c in on.channel_controls)
         after = "、".join(POWER_CONTROL_CHANNELS[c.channel] for c in off.channel_controls)
-        mode = on.mode or ("series" if any(c.channel == SERIES_POWER_CHANNEL for c in on.channel_controls) else "")
+        mode = on.mode or ("parallel" if any(c.channel == PARALLEL_POWER_CHANNEL for c in on.channel_controls) else "")
         for column, text in enumerate((item.item_id, item.name, POWER_MODES[mode],
                                        before if on.enabled else "停用", after if off.enabled else "停用")):
             cell = QTableWidgetItem(text)

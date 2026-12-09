@@ -13,22 +13,28 @@ class ConfigurationError(ValueError):
 
 SERIAL_COMMAND_KEYS = ("BeforeTestCommands", "AfterTestCommands")
 BUTTON_TEST_IDS = ("B1", "B2", "B3", "B4", "B5")
-SERIES_POWER_CHANNEL = 5
+# The project channel ID stays stable. The UDP3305S-E addresses PARA as SOUR6.
+PARALLEL_POWER_CHANNEL = 5
+PARALLEL_POWER_LIMITS = (30.0, 10.0)
 TRACK_POWER_CHANNEL = 6
-POWER_CONTROL_CHANNELS = {1: "CH1", 2: "CH2", 3: "CH3", SERIES_POWER_CHANNEL: "SER（CH1+CH2）"}
+POWER_CONTROL_CHANNELS = {1: "CH1", 2: "CH2", 3: "CH3", PARALLEL_POWER_CHANNEL: "PARA（CH1+CH2）"}
 POWER_SAMPLE_CHANNELS = {**POWER_CONTROL_CHANNELS, TRACK_POWER_CHANNEL: "跟踪总功耗（CH1+CH2）"}
-POWER_MODES = {"": "保持仪器模式", "independent": "独立模式", "track": "DP832 同步跟踪", "series": "UDP3305S-E 串联 SER"}
+POWER_MODES = {"": "保持仪器模式", "independent": "独立模式", "track": "DP832 同步跟踪", "parallel": "UDP3305S-E 并联 PARA"}
 POWER_SETTING_KEYS = ("PowerConfigEnabled", "PowerOn", "PowerOff")
 POWER_SAMPLE_CHANNEL_LABELS = {str(channel): label for channel, label in POWER_SAMPLE_CHANNELS.items()}
+
+
+def normalize_power_mode(value):
+    return "parallel" if value == "series" else value
 
 
 def validate_power_sample_channels(channels) -> None:
     if (not isinstance(channels, (list, tuple)) or not channels
             or any(type(channel) is not int or channel not in POWER_SAMPLE_CHANNELS for channel in channels)):
         raise ConfigurationError("请选择至少一个功耗采样通道")
-    combined = {SERIES_POWER_CHANNEL, TRACK_POWER_CHANNEL}.intersection(channels)
+    combined = {PARALLEL_POWER_CHANNEL, TRACK_POWER_CHANNEL}.intersection(channels)
     if len(combined) > 1 or (combined and {1, 2}.intersection(channels)):
-        raise ConfigurationError("SER 或跟踪总功耗已包含 CH1 和 CH2，请只选择一种采集方式")
+        raise ConfigurationError("PARA 或跟踪总功耗已包含 CH1 和 CH2，请只选择一种采集方式")
 
 
 def parse_serial_commands(value: Any) -> Tuple[bytes, ...]:
@@ -74,7 +80,7 @@ class PowerControl:
         channel = data.get("Channel", 1)
         voltage = data.get("Voltage", 0.0)
         current = data.get("Current")
-        mode = data.get("Mode", "")
+        mode = normalize_power_mode(data.get("Mode", ""))
         if not isinstance(mode, str) or mode not in POWER_MODES:
             raise ConfigurationError("电源模式无效")
         if not isinstance(enabled, bool):
@@ -90,7 +96,7 @@ class PowerControl:
                 raise ConfigurationError("电源通道不能重复")
             return cls(enabled=enabled, channels=channels, mode=mode)
         if type(channel) is not int or channel not in POWER_CONTROL_CHANNELS:
-            raise ConfigurationError("电源通道必须是 CH1、CH2、CH3 或 SER")
+            raise ConfigurationError("电源通道必须是 CH1、CH2、CH3 或 PARA")
         if (isinstance(voltage, bool) or not isinstance(voltage, (int, float))
                 or not math.isfinite(voltage) or voltage < 0):
             raise ConfigurationError("电源电压必须是非负的有限数值（V）")
@@ -123,25 +129,25 @@ def validate_power_settings(parameters) -> None:
     channels = {entry.channel: entry for entry in on.channel_controls}
     off_channels = {entry.channel for entry in off.channel_controls}
     for selected in (channels.keys(), off_channels):
-        if SERIES_POWER_CHANNEL in selected and {1, 2}.intersection(selected):
-            raise ConfigurationError("SER 与 CH1、CH2 不能同时操作")
+        if PARALLEL_POWER_CHANNEL in selected and {1, 2}.intersection(selected):
+            raise ConfigurationError("PARA 与 CH1、CH2 不能同时操作")
     if off.mode:
         raise ConfigurationError("电源模式应在测试前配置")
-    series = SERIES_POWER_CHANNEL in channels
-    if (on.mode == "series" and not series) or (series and on.mode in {"track", "independent"}):
-        raise ConfigurationError("SER 模式需要配置串联通道，可同时配置 CH3")
+    parallel = PARALLEL_POWER_CHANNEL in channels
+    if (on.mode == "parallel" and not parallel) or (parallel and on.mode in {"track", "independent"}):
+        raise ConfigurationError("PARA 模式需要配置并联通道，可同时配置 CH3")
     if on.enabled and on.mode == "track":
         if not {1, 2} <= channels.keys() or channels[1].voltage != channels[2].voltage:
             raise ConfigurationError("同步跟踪需要同时选择 CH1、CH2，并设置相同电压")
-    if on.mode == "track" or series:
+    if on.mode == "track" or parallel:
         limits = ({1: (30.0, 3.0), 2: (30.0, 3.0), 3: (5.0, 3.0)} if on.mode == "track"
-                  else {3: (6.0, 3.0), SERIES_POWER_CHANNEL: (60.0, 5.0)})
+                  else {3: (6.0, 3.0), PARALLEL_POWER_CHANNEL: PARALLEL_POWER_LIMITS})
         for channel, entry in channels.items():
             voltage, current = limits[channel]
             if entry.voltage > voltage or (entry.current is not None and entry.current > current):
                 raise ConfigurationError(f"{POWER_CONTROL_CHANNELS[channel]} 超出 {voltage:g} V / {current:g} A 的范围")
-    if on.enabled and off.enabled and ((series and {1, 2}.intersection(off_channels)) or (
-            on.mode in {"independent", "track"} and SERIES_POWER_CHANNEL in off_channels)):
+    if on.enabled and off.enabled and ((parallel and {1, 2}.intersection(off_channels)) or (
+            on.mode in {"independent", "track"} and PARALLEL_POWER_CHANNEL in off_channels)):
         raise ConfigurationError("测试后关闭的通道应与测试前配置的电源模式一致")
 
 

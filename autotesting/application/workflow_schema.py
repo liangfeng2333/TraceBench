@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from autotesting.application.workflow_modules import MODULES
 from autotesting.application.workflow_instruments import INSTRUMENT_STEPS, READINGS, WAITING
 from autotesting.application.workflow_noise_figure import NOISE_FIGURE_ACTION
-from autotesting.domain.models import POWER_CONTROL_CHANNELS, POWER_MODES, POWER_SAMPLE_CHANNELS
+from autotesting.domain.models import POWER_CONTROL_CHANNELS, POWER_MODES, POWER_SAMPLE_CHANNELS, normalize_power_mode
 
 
 @dataclass(frozen=True)
@@ -321,6 +321,8 @@ def action_summary(node):
         if field.kind == "bool":
             value = "开启" if value else "关闭"
         elif field.kind == "choice":
+            if node["action"] == "power_mode" and field.key == "mode":
+                value = normalize_power_mode(value)
             value = next((label for label, data in field.choices if data == value), value)
         elif field.kind == "mapping":
             value = f"{len(value)} 项" if isinstance(value, dict) else "待校验"

@@ -95,7 +95,7 @@ def primitive_action(runner, node, record):
     elif kind in {"channel_samples", "power_samples"}:
         channel = runner.number(node, "channel")
         if channel not in POWER_SAMPLE_CHANNELS:
-            raise ConfigurationError("请选择 CH1、CH2、CH3、SER（5）或跟踪总功耗（6）")
+            raise ConfigurationError("请选择 CH1、CH2、CH3、PARA（5）或跟踪总功耗（6）")
         runner.variables[node["target"]] = [sample["channels"][str(int(channel))] for sample in runner.power_sample_data]
     elif kind == "statistic_input":
         values = runner.evaluate(node, "source")

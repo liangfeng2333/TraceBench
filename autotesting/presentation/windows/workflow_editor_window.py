@@ -25,7 +25,7 @@ from autotesting.presentation.windows.feedback_widgets import DraftIndicator, Em
 from autotesting.presentation.windows.operation_progress import run_with_progress
 from autotesting.presentation.windows.list_edit_actions import ListEditActions, ListUndoHistory
 from autotesting.application.workflow_editing import clone_steps, walk_steps
-from autotesting.domain.models import ConfigurationError, parse_serial_commands
+from autotesting.domain.models import ConfigurationError, normalize_power_mode, parse_serial_commands
 from autotesting.presentation.windows.workflow_controls import (
     ActionPicker, ValueEditor, ConditionEditor, RuleEditor, MappingEditor, DependencyEditor, TableEditor, TableDefinitionEditor, MeasurementNameEditor, DirectoryEditor, FilenameTemplateEditor, MessageTemplateEditor)
 
@@ -461,6 +461,8 @@ class WorkflowEditorDialog(QDialog):
         advanced = self.advanced_toggle.isChecked()
         for field in spec.fields:
             value = node.get(field.key, field.default)
+            if node["action"] == "power_mode" and field.key == "mode":
+                value = normalize_power_mode(value)
             hidden = field.advanced or field.kind == "name" or field.key in {"metadata", "columns", "index", "labels", "judge"}
             if node["action"] == "append" and field.key == "target":
                 widget = ScrollSafeComboBox()

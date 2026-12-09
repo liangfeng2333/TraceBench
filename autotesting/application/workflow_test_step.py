@@ -35,7 +35,7 @@ from autotesting.application.workflow_modules import (bindings, module_item, mod
     resolve_parameters, validate_parameter_types, walk_nodes, workflow_dependencies, workflow_columns)
 from autotesting.domain.models import (
     ConfigurationError, POWER_CONTROL_CHANNELS, POWER_MODES, POWER_SAMPLE_CHANNEL_LABELS,
-    TRACK_POWER_CHANNEL, TestItem, parse_serial_commands,
+    TRACK_POWER_CHANNEL, TestItem, normalize_power_mode, parse_serial_commands,
 )
 from autotesting.domain.test_results import MeasurementPoint, TestStatus
 
@@ -121,6 +121,8 @@ def validate_workflow(workflow, input_values=None, scopes=None):
                     if not spectrum_field_active(kind, field.key, node.get("mode")):
                         continue
                     value = node[field.key]
+                    if kind == "power_mode" and field.key == "mode":
+                        value = normalize_power_mode(value)
                     if field.kind == "expression":
                         info = Expression(value, known).infer(known)
                         require_type(info, expression_kind(kind, field.key))
@@ -728,6 +730,8 @@ class _WorkflowRunner:
             value = node.get(field.key, field.default)
             if field.kind == "choice" and isinstance(value,str) and value.startswith("${"):
                 selected = resolve_parameters(value,self.variables)
+                if kind == "power_mode" and field.key == "mode":
+                    selected = normalize_power_mode(selected)
                 if not any(type(selected) is type(option) and selected==option for _,option in field.choices):
                     raise ConfigurationError(f"{field.label} 的选项无效")
                 node = {**node,field.key:selected}
@@ -1062,8 +1066,9 @@ class _WorkflowRunner:
         try:
             supply = self.context.require_power_supply()
             if kind == "power_mode":
-                supply.set_power_mode(node["mode"])
-                record["detail"] = POWER_MODES[node["mode"]]
+                mode = normalize_power_mode(node["mode"])
+                supply.set_power_mode(mode)
+                record["detail"] = POWER_MODES[mode]
                 return
             if kind == "power_voltage":
                 supply.set_voltage(node["channel"], value)

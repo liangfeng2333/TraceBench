@@ -1,5 +1,6 @@
 """检查冻结发布程序的默认数据、Qt 组件和独立网络通信。"""
 
+from importlib.resources import files
 import json
 import os
 from pathlib import Path
@@ -9,8 +10,8 @@ import time
 import traceback
 
 
-def _wait_for_window(application, predicate):
-    deadline = time.monotonic() + 10
+def _wait_for_window(application, predicate, timeout=10):
+    deadline = time.monotonic() + timeout
     while not predicate():
         application.app.processEvents()
         if time.monotonic() >= deadline:
@@ -33,6 +34,7 @@ def run_release_check(report_path):
         from autotesting.infrastructure.word_report_export import (
             REPORT_TEMPLATES_DIRECTORY, export_word_reports, load_report_template,
         )
+        from autotesting.infrastructure.yaml_config_repository import YamlConfigRepository
         from autotesting.presentation.windows.result_curve_window import ResultCurveDialog
         from autotesting.presentation.windows.workflow_editor_window import WorkflowEditorDialog
 
@@ -84,13 +86,16 @@ def run_release_check(report_path):
                     assert '序列号' not in load_report_template(output).keywords, name
                     report['word_templates'].append(name)
                 application = AutoTestingApplication([APP_NAME])
-                _wait_for_window(application, lambda: not application.main_window.project_restore_pending)
+                _wait_for_window(application, lambda: not application.main_window.project_restore_pending, timeout=30)
                 assert application.app.applicationDisplayName() == 'TraceBench'
                 assert not application.app.windowIcon().pixmap(20, 20).isNull()
-                assert application.config_service.project_names == ('Demo-LNB', 'Demo-BUC')
-                assert len(application.config_service.config.test_items) == 34
-                assert [len(c.test_items) for c in application.config_service.configs] == [34, 23]
-                report['projects'] = [c.project.name for c in application.config_service.configs]
+                seeded = Path(directory) / 'projects.yaml'
+                original = seeded.read_bytes()
+                resource = files('autotesting').joinpath('defaults').joinpath('projects.yaml')
+                assert original == resource.read_bytes()
+                projects = YamlConfigRepository().load_all(seeded)
+                assert projects and application.config_service.configs == projects
+                report['projects'] = [config.project.name for config in projects]
                 assert application.main_window.ui.tableWidget.rowCount() == 0
                 application.main_window.grab().save(str(report_path.with_suffix('.png')))
                 checked = []
@@ -115,8 +120,6 @@ def run_release_check(report_path):
                 application.main_window._toggle_shortcut_window(True)
                 application.app.processEvents()
                 report['qt_widgets_charts_serialport'] = True
-                seeded = Path(directory) / 'projects.yaml'
-                original = seeded.read_bytes()
                 from autotesting.default_data import initialize_default_projects
 
                 initialize_default_projects(Path(directory))

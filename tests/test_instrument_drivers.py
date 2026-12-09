@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from autotesting.domain.models import SERIES_POWER_CHANNEL, TRACK_POWER_CHANNEL
+from autotesting.domain.models import PARALLEL_POWER_CHANNEL, TRACK_POWER_CHANNEL
 from drivers.agilent_e8251a import AgilentE8251A
 from drivers.keysight_n9020a import KeysightN9020A
 from drivers.rigol_dp832 import RigolDP832
@@ -326,9 +326,9 @@ class RigolDP832Test(unittest.TestCase):
 
 
 class UniTUDP3305SETest(unittest.TestCase):
-    def test_configures_series_output_and_reads_voltage_current_and_power(self):
-        resource = FakeVisaResource({"SOUR:MODE?": "NORMAL", "MEAS:ALL? SER": "28.0,0.5,14.0",
-                                     "MEAS:VOLT? SER": "28.0", "MEAS:CURR? SER": "0.5"})
+    def test_configures_parallel_output_and_reads_voltage_current_and_power(self):
+        resource = FakeVisaResource({"SOUR:MODE?": "NORMAL", "MEAS:ALL? PARA": "28.0,0.5,14.0",
+                                     "MEAS:VOLT? PARA": "28.0", "MEAS:CURR? PARA": "0.5"})
         def write(command):
             resource.writes.append(command)
             if command.startswith("SOUR:MODE "):
@@ -337,21 +337,21 @@ class UniTUDP3305SETest(unittest.TestCase):
         resource.write = write
         driver = UniTUDP3305SE(resource)
         with patch("drivers.unit_udp3305s_e.time.sleep") as wait:
-            driver.set_power_mode("series")
-            driver.set_power_mode("series")
+            driver.set_power_mode("parallel")
+            driver.set_power_mode("parallel")
         wait.assert_called_once_with(0.5)
-        channel = SERIES_POWER_CHANNEL
+        channel = PARALLEL_POWER_CHANNEL
         driver.set_voltage(channel, 28.0)
         driver.set_current(channel, 0.75)
         driver.set_output(channel, True)
-        self.assertEqual(["OUTP CH1,OFF", "OUTP CH2,OFF", "SOUR:MODE SER", "SOUR5:VOLT 28",
-                          "SOUR5:CURR 0.75", "OUTP SER,ON"], resource.writes)
+        self.assertEqual(["OUTP CH1,OFF", "OUTP CH2,OFF", "SOUR:MODE PARA", "SOUR6:VOLT 28",
+                          "SOUR6:CURR 0.75", "OUTP PARA,ON"], resource.writes)
         self.assertEqual(28.0, driver.measure_voltage(channel))
         self.assertEqual(0.5, driver.measure_current(channel))
         self.assertEqual(14.0, driver.measure_all(channel).power_w)
         with patch("drivers.unit_udp3305s_e.time.sleep"):
             driver.set_power_mode("independent")
-        self.assertEqual(["OUTP SER,OFF", "SOUR:MODE NORMAL"], resource.writes[-2:])
+        self.assertEqual(["OUTP PARA,OFF", "SOUR:MODE NORMAL"], resource.writes[-2:])
 
     def test_addresses_output_and_readings_to_the_requested_channel(self) -> None:
         resource = FakeVisaResource(
@@ -383,18 +383,32 @@ class UniTUDP3305SETest(unittest.TestCase):
         self.assertEqual(1.0, measurement.power_w)
         self.assertEqual(["MEAS:VOLT? CH3", "MEAS:CURR? CH3"], resource.queries)
 
-    def test_reads_series_power_without_selecting_or_switching_the_output(self) -> None:
-        resource = FakeVisaResource({"SOUR:MODE?": "SER", "OUTP? SER": "ON", "MEAS:POWE? SER": "26.40"})
+    def test_reads_parallel_power_without_selecting_or_switching_the_output(self) -> None:
+        resource = FakeVisaResource({"SOUR:MODE?": "PARA", "OUTP? PARA": "ON", "MEAS:POWE? PARA": "26.40"})
         driver = UniTUDP3305SE(resource)
-        self.assertTrue(driver.is_output_enabled(5))
-        self.assertEqual(26.4, driver.measure_power(5))
-        self.assertEqual(["SOUR:MODE?", "OUTP? SER", "SOUR:MODE?", "MEAS:POWE? SER"], resource.queries)
+        self.assertTrue(driver.is_output_enabled(PARALLEL_POWER_CHANNEL))
+        self.assertEqual(26.4, driver.measure_power(PARALLEL_POWER_CHANNEL))
+        self.assertEqual(["SOUR:MODE?", "OUTP? PARA", "SOUR:MODE?", "MEAS:POWE? PARA"], resource.queries)
         self.assertEqual([], resource.writes)
 
         normal = FakeVisaResource({"SOUR:MODE?": "NORMAL"})
-        with self.assertRaisesRegex(InstrumentDriverError, "SER"):
-            UniTUDP3305SE(normal).measure_power(5)
+        with self.assertRaisesRegex(InstrumentDriverError, "PARA"):
+            UniTUDP3305SE(normal).measure_power(PARALLEL_POWER_CHANNEL)
         self.assertEqual(["SOUR:MODE?"], normal.queries)
+
+    def test_turns_off_existing_ser_output_before_switching_and_checks_parallel_limits(self):
+        resource = FakeVisaResource()
+        resource.query = Mock(side_effect=["SER", "PARA", "PARA"])
+        driver = UniTUDP3305SE(resource)
+        channel = PARALLEL_POWER_CHANNEL
+        with patch("drivers.unit_udp3305s_e.time.sleep"):
+            driver.set_power_mode("parallel")
+        with self.assertRaises(InstrumentDriverError):
+            driver.set_voltage(channel, 30.01)
+        with self.assertRaises(InstrumentDriverError):
+            driver.set_current(channel, 10.01)
+        driver.set_current(channel, 10)
+        self.assertEqual(["OUTP SER,OFF", "SOUR:MODE PARA", "SOUR6:CURR 10"], resource.writes)
 
     def test_computes_channel_three_power_from_voltage_and_current(self) -> None:
         resource = FakeVisaResource({"MEAS:VOLT? CH3": "5.0", "MEAS:CURR? CH3": "0.2"})
