@@ -3,7 +3,10 @@
 from typing import Dict, Mapping, Optional, Sequence, Tuple, Type
 
 from drivers.agilent_e8251a import AgilentE8251A
-from drivers.instrument_profiles import is_rohde_schwarz, is_rohde_schwarz_spectrum_analyzer
+from drivers.instrument_profiles import (
+    is_keysight_noise_figure_analyzer, is_rohde_schwarz, is_rohde_schwarz_k30_analyzer,
+    is_rohde_schwarz_spectrum_analyzer,
+)
 from drivers.keysight_n9020a import KeysightN9020A
 from drivers.keysight_n9030a import KeysightN9030A
 from drivers.pyvisa_connector import VisaResource
@@ -90,7 +93,8 @@ class SupportedInstrumentDriverFactory:
         for role, drivers in self._ROLE_DRIVERS.items():
             if any(normalized_model == self._normalize_model(driver.MODEL) for driver in drivers):
                 return role
-        if is_rohde_schwarz_spectrum_analyzer(identity):
+        if (is_rohde_schwarz_spectrum_analyzer(identity) or is_rohde_schwarz_k30_analyzer(identity)
+                or is_keysight_noise_figure_analyzer(identity)):
             return "spectrum_analyzer"
         return self._DISCOVERY_MODEL_ROLES.get(normalized_model)
 

@@ -1,10 +1,10 @@
-"""FSV3000/FSVA3000 K30 噪声系数应用。"""
+"""Rohde & Schwarz K30 噪声系数应用。"""
 
 import csv
 import math
-import re
 from dataclasses import dataclass
 
+from drivers.instrument_profiles import is_rohde_schwarz_k30_analyzer
 from drivers.noise_figure_scpi import NoiseFigureScpi
 from drivers.scpi_instrument import (
     InstrumentDriverError, NoiseFigureCalibrationInvalid, format_number, parse_boolean, require_range,
@@ -25,16 +25,16 @@ class RohdeSchwarzNoiseFigure(NoiseFigureScpi):
 
     @property
     def supports_noise_figure(self):
-        return self._identity is None or bool(re.fullmatch(r"FSVA?30(?:0[47]|13|30|44|50)?", self._identity.model.upper()))
+        return self._identity is None or is_rohde_schwarz_k30_analyzer(self._identity)
 
     def _select_noise_channel(self, channel=None):
         if not self.supports_noise_figure:
-            raise InstrumentDriverError("当前频谱仪型号没有受支持的 FSV3-K30 噪声系数驱动")
+            raise InstrumentDriverError("当前频谱仪型号没有受支持的 R&S K30 噪声系数驱动")
         fields = next(csv.reader([self.query("INST:LIST?")], skipinitialspace=True))
         fields = [field.strip().strip("\"'") for field in fields]
         names = {name for kind, name in zip(fields[::2], fields[1::2]) if kind.upper() == "NOISE"}
         if not names:
-            raise InstrumentDriverError("请先在频谱仪打开 K30 Noise Figure 通道，并完成仪器端噪声源配置")
+            raise InstrumentDriverError("请确认仪器已安装 K30 选件，打开 Noise Figure 通道并配置噪声源")
         if channel is None:
             active = self.query("INST:SEL?").strip().strip("\"'")
             if active in names:

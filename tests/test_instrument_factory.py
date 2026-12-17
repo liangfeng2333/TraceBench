@@ -79,6 +79,29 @@ class SupportedInstrumentDriverFactoryTest(unittest.TestCase):
         source = self.factory.create("signal_source", FakeVisaResource({"*IDN?": "Rohde&Schwarz,SMB100B,1,1"}))
         self.assertIsInstance(source, AgilentE8251A)
 
+    def test_noise_figure_models_are_discovered_and_routed_to_the_vendor_driver(self) -> None:
+        for manufacturer, models, expected_driver in (
+            ("Keysight Technologies", ("N9020B", "N9000A", "N9032B", "N9042B", "N8975B", "M9290A"), KeysightN9020A),
+            ("Rohde&Schwarz", ("FSVA3050", "FSW-26", "FSWP26", "FPS13", "FSMR3026", "FPL1007", "ZNL6"), RohdeSchwarzFSV3030),
+        ):
+            for model in models:
+                with self.subTest(model=model):
+                    idn = f"{manufacturer},{model},1,1"
+                    resource = FakeVisaResource({"*IDN?": idn})
+                    role = self.factory.identify_role(idn)
+                    self.assertEqual("spectrum_analyzer", role)
+                    driver = self.factory.create(role, resource)
+                    self.assertIsInstance(driver, expected_driver)
+                    self.assertTrue(driver.supports_noise_figure)
+                    self.assertEqual(["*IDN?"], resource.queries)
+
+    def test_generic_spectrum_driver_does_not_enable_unrelated_noise_figure_protocols(self) -> None:
+        for idn in ("Agilent,E4440A,1,1", "OTHER,N9020B,1,1", "Rohde&Schwarz,FPC1500,1,1"):
+            with self.subTest(idn=idn):
+                resource = FakeVisaResource({"*IDN?": idn})
+                driver = self.factory.create("spectrum_analyzer", resource)
+                self.assertFalse(driver.supports_noise_figure)
+
     def test_service_selects_rohde_schwarz_command_profile(self) -> None:
         resource = FakeVisaResource({"*IDN?": "Rohde&Schwarz,FPL1007,1,1"})
         service = InstrumentConnectionService(FakeConnector(resource), self.factory)

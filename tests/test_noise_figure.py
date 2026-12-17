@@ -26,6 +26,7 @@ from autotesting.infrastructure.yaml_config_repository import YamlConfigReposito
 from autotesting.presentation.windows.main_window import MainWindow
 from autotesting.presentation.windows.noise_figure_window import NoiseFigureDialog
 from autotesting.presentation.windows.workflow_editor_window import WorkflowEditorDialog
+from drivers.instrument_factory import SupportedInstrumentDriverFactory
 from drivers.keysight_n9030a import KeysightN9030A
 from drivers.rohde_schwarz_fsv3030 import RohdeSchwarzFSV3030
 from drivers.scpi_instrument import InstrumentDriverError, NoiseFigureCalibrationInvalid
@@ -86,6 +87,9 @@ class _KeysightVisa(_Visa):
             return super().write(command)
         if command in {"NFIG:CAL:INIT;*OPC", "INIT:NFIG;*OPC"}:
             self.pending = True
+        if command == "INST:SEL NFIG;*OPC":
+            self.pending = True
+            self.responses["INST:SEL?"] = "NFIGURE"
         header, _, value = command.partition(" ")
         if header == "MMEM:STOR:STAT":
             self.state_files[value.removesuffix(";*OPC").strip('"')] = self.responses.copy()
@@ -320,6 +324,50 @@ class NoiseFigureIntegrationTest(unittest.TestCase):
         visa.responses["NFIG:CAL:COND?"] = "UNCAL"
         with self.assertRaises(NoiseFigureCalibrationInvalid):
             driver.measure_noise_figure(plan, token, check_cancelled=lambda: None)
+
+    def test_n9020b_runs_noise_workflow_after_switching_from_spectrum_mode(self):
+        for catalog in ('"SA,PNOISE,NFIGURE"', '"SA", "PNOISE", "NFIG"'):
+            with self.subTest(catalog=catalog):
+                visa = _KeysightVisa()
+                visa.responses.update({"*IDN?": "Keysight Technologies,N9020B,MY1,A.39.28",
+                                       "INST:SEL?": "SA", "INST:CAT?": catalog})
+                driver = SupportedInstrumentDriverFactory().create("spectrum_analyzer", visa)
+                self.driver = driver
+                self.execution = TestExecutionService(_Config(), _Provider(driver))
+                self.execution.noise_figure.settings = self.settings
+                self.assertTrue(self.execution.noise_figure.supports(driver))
+
+                self._calibrate()
+                result = self.execution.execute_test_item(nf_item())
+
+                self.assertEqual(TestStatus.FAILED, result.status)
+                self.assertEqual(1.3, result.value)
+                self.assertEqual(54, result.metadata["gain_db_at_worst_nf"])
+                self.assertIn("INST:SEL NFIG;*OPC", visa.writes)
+                self.assertIn("NFIG:CAL:INIT;*OPC", visa.writes)
+
+    def test_n9020b_with_no_noise_figure_application_reports_missing_license(self):
+        visa = _KeysightVisa()
+        visa.responses.update({"*IDN?": "Keysight Technologies,N9020B,MY1,A.39.28",
+                               "INST:SEL?": "SA", "INST:CAT?": '"SA,PNOISE"'})
+        driver = SupportedInstrumentDriverFactory().create("spectrum_analyzer", visa)
+        (_, plan), = noise_figure_plans(nf_item())
+
+        with self.assertRaisesRegex(InstrumentDriverError, "NF 许可证"):
+            driver.calibrate_noise_figure(plan, self.settings.resolve(1.25, 5))
+
+        self.assertEqual([], visa.writes)
+
+    def test_fsw_with_k30_runs_calibration_and_noise_measurement(self):
+        self.visa.responses["*IDN?"] = "Rohde&Schwarz,FSW26,1,6.40"
+        driver = SupportedInstrumentDriverFactory().create("spectrum_analyzer", self.visa)
+        (_, plan), = noise_figure_plans(nf_item())
+        correction = self.settings.resolve(1.25, 5)
+
+        calibration = driver.calibrate_noise_figure(plan, correction)
+        values = driver.measure_noise_figure(plan, calibration, check_cancelled=lambda: None)
+
+        self.assertEqual(((0.7, 56.0), (1.3, 54.0)), values)
 
     def test_keysight_identifies_rejected_calibration_command(self):
         visa = _KeysightVisa()

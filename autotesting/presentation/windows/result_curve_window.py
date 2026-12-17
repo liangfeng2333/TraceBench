@@ -1,5 +1,7 @@
 """按测试项对比多个 SN 的选区结果，提供显示用插值和拟合。"""
 
+from bisect import bisect_left
+from math import isfinite, trunc
 from pathlib import Path
 
 from PySide6.QtCharts import QCategoryAxis, QChart, QChartView, QLineSeries, QScatterSeries, QValueAxis
@@ -15,6 +17,121 @@ from autotesting.presentation.windows.feedback_widgets import EmptyState
 
 
 PALETTE = CURVE_COLORS
+Y_TICK_STEPS = tuple(float(f"{factor}e{power}") for power in range(-1, 308) for factor in (1, 2, 5))
+Y_TICK_INTERVALS = 5
+MIN_Y_SPAN = Y_TICK_STEPS[0] * Y_TICK_INTERVALS
+
+
+def _y_tick_step(span):
+    return Y_TICK_STEPS[bisect_left(Y_TICK_STEPS, span / Y_TICK_INTERVALS)]
+
+
+class ResultCurveView(QChartView):
+    def __init__(self, chart, y_axis):
+        super().__init__(chart)
+        self._y_axis = y_axis
+        self._drag_y = None
+        self._wheel_delta = 0
+        self.viewport().setMouseTracking(True)
+
+    def reset_zoom(self):
+        self._wheel_delta = 0
+        self._y_axis.setTickType(QValueAxis.TickType.TicksFixed)
+        self.chart().zoomReset()
+
+    def fit_y_range(self, low, high):
+        span = high - low
+        if not isfinite(span):
+            return
+        step = _y_tick_step(span)
+        padding = (step * Y_TICK_INTERVALS - span) / 2
+        if isfinite(high + padding) and isfinite(low - padding):
+            low, high = low - padding, high + padding
+        self._set_y_range(low, high, step)
+        self._y_axis.setTickType(QValueAxis.TickType.TicksDynamic)
+
+    def _axis_fraction(self, position):
+        chart = self.chart()
+        plot = chart.plotArea()
+        point = chart.mapFromScene(self.mapToScene(position.toPoint()))
+        if (not plot.isEmpty() and chart.rect().left() <= point.x() <= plot.left() + 1
+                and plot.top() <= point.y() <= plot.bottom()):
+            return (plot.bottom() - point.y()) / plot.height()
+        return None
+
+    def _set_y_range(self, low, high, step):
+        if low < high and isfinite(high - low):
+            # 扩大范围时先加大刻度间隔，避免 Qt 临时生成过多刻度。
+            self._y_axis.setTickInterval(max(step, self._y_axis.tickInterval()))
+            self._y_axis.setRange(low, high)
+            self._y_axis.setTickInterval(step)
+
+    def wheelEvent(self, event):
+        fraction = self._axis_fraction(event.position())
+        # 普通滚轮每档 120 单位，只有像素增量时按 40 像素累计一档。
+        delta = event.angleDelta().y() or 3 * event.pixelDelta().y()
+        if fraction is None or not delta:
+            super().wheelEvent(event)
+            return
+        event.accept()
+        self._wheel_delta += delta
+        steps = trunc(self._wheel_delta / 120)
+        self._wheel_delta -= steps * 120
+        if not steps:
+            return
+
+        axis = self._y_axis
+        current = bisect_left(Y_TICK_STEPS, axis.tickInterval())
+        target = max(0, min(current - steps, len(Y_TICK_STEPS) - 1))
+        if target != current:
+            step = Y_TICK_STEPS[target]
+            span = step * Y_TICK_INTERVALS
+            anchor = axis.min() + (axis.max() - axis.min()) * fraction
+            self._set_y_range(anchor - span * fraction, anchor + span * (1 - fraction), step)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._axis_fraction(event.position()) is not None:
+            self._drag_y = event.position().y()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._drag_y is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            y = event.position().y()
+            height = self.chart().plotArea().height()
+            if height > 0:
+                low, high = self._y_axis.min(), self._y_axis.max()
+                shift = (y - self._drag_y) / height * (high - low)
+                if shift:
+                    self._set_y_range(low + shift, high + shift, self._y_axis.tickInterval())
+            self._drag_y = y
+            event.accept()
+            return
+        self._drag_y = None
+        self._update_axis_cursor(event.position())
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._drag_y is not None:
+            self._drag_y = None
+            self._update_axis_cursor(event.position())
+            event.accept()
+            return
+        axis = self._y_axis
+        previous_range = (axis.min(), axis.max())
+        super().mouseReleaseEvent(event)
+        low, high = axis.min(), axis.max()
+        span = high - low
+        if (low, high) != previous_range and isfinite(span):
+            padding = max(0, MIN_Y_SPAN - span) / 2
+            self._set_y_range(low - padding, high + padding, _y_tick_step(span))
+
+    def _update_axis_cursor(self, position):
+        if self._axis_fraction(position) is None:
+            self.viewport().unsetCursor()
+        else:
+            self.viewport().setCursor(Qt.CursorShape.SizeVerCursor)
 
 
 class ResultCurveDialog(QDialog):
@@ -53,21 +170,22 @@ class ResultCurveDialog(QDialog):
         self.x_axis.setLabelsAngle(-30)
         for i, label in enumerate(data.labels):
             self.x_axis.append(label, float(i))
-        self.y_axis.setLabelFormat("%.6g")
+        self.y_axis.setLabelFormat("%.1f")
+        self.y_axis.setTickAnchor(0)
         if hasattr(self.x_axis, "setTruncateLabels"):
             self.x_axis.setTruncateLabels(False)
             self.y_axis.setTruncateLabels(False)
         self.chart.addAxis(self.x_axis, Qt.AlignmentFlag.AlignBottom)
         self.chart.addAxis(self.y_axis, Qt.AlignmentFlag.AlignLeft)
         style_chart(self.chart, (self.x_axis, self.y_axis))
-        self.view = QChartView(self.chart)
+        self.view = ResultCurveView(self.chart, self.y_axis)
         self.view.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.view.setRubberBand(QChartView.RubberBand.RectangleRubberBand)
         layout = QVBoxLayout(self.ui.chartContainer)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.view)
         self.empty_state = EmptyState(self.view.viewport(), "暂无可显示的曲线", "勾选左侧 SN，或切换到对应的结果单位。")
-        self.cursor_readout = QLabel("悬停曲线查看读数；单击图例隐藏曲线，通过左侧勾选重新显示。")
+        self.cursor_readout = QLabel("Y 轴滚轮逐档缩放（最小刻度 0.1），左键拖动平移。悬停曲线查看读数，单击图例隐藏曲线。")
         set_role(self.cursor_readout, "muted")
         self.ui.rootLayout.insertWidget(self.ui.rootLayout.count() - 1, self.cursor_readout)
         self.processing.changed.connect(self.redraw)
@@ -132,7 +250,7 @@ class ResultCurveDialog(QDialog):
 
     def redraw(self, *_):
         method, unit = self.processing.method, self.ui.unitCombo.currentData()
-        self.chart.zoomReset()
+        self.view.reset_zoom()
         self.chart.removeAllSeries()
         all_points, visible, reduced = [], 0, False
         errors = []
@@ -173,9 +291,9 @@ class ResultCurveDialog(QDialog):
         if all_points:
             low, high = min(y for _, y in all_points), max(y for _, y in all_points)
             margin = max((high - low) * 0.08, abs(high) * 0.001, 0.01)
-            self.y_axis.setRange(low - margin, high + margin)
+            self.view.fit_y_range(low - margin, high + margin)
         else:
-            self.y_axis.setRange(0, 1)
+            self.view.fit_y_range(0, 1)
         self.chart.legend().setVisible(bool(all_points))
         self.empty_state.show_message(not all_points)
         notes = [f"显示 {visible} 条 SN 曲线", f"跳过 {self.data.skipped} 个空值或无效值"]
