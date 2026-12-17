@@ -1,7 +1,7 @@
 """噪声系数项目参数、工位设置和校准记录。"""
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 from autotesting.domain.models import ConfigurationError
@@ -64,6 +64,8 @@ class NoiseFigureSettings:
     cold_from_source: bool = False
     front_from_source: bool = False
     rear_from_source: bool = False
+    state_paths: dict[str, str] = field(default_factory=dict)
+    state_plan_keys: tuple[str, ...] = ()
 
     @classmethod
     def from_mapping(cls, data):
@@ -78,6 +80,13 @@ class NoiseFigureSettings:
             values[key] = data.get(key) is True
         if isinstance(data.get("fixture_id"), str):
             values["fixture_id"] = data["fixture_id"].strip()
+        if isinstance(data.get("state_paths"), dict):
+            values["state_paths"] = {key: path.strip() for key, path in data["state_paths"].items()
+                                     if isinstance(key, str) and isinstance(path, str) and path.strip()}
+        if isinstance(data.get("state_plan_keys"), (list, tuple)):
+            paths = values.get("state_paths", {})
+            values["state_plan_keys"] = tuple(dict.fromkeys(key for key in data["state_plan_keys"]
+                                                            if isinstance(key, str) and key in paths))
         return cls(**values)
 
     def resolve(self, main_front, main_rear):
@@ -130,6 +139,8 @@ class NoiseFigureCalibration:
     token: object
     completed_at: datetime
     restorable: bool = False
+    state_path: str | None = None
+    state_plan: NoiseFigurePlan | None = None
 
     def covers(self, analyzer, plan, fixture_id):
         return (self.instrument is getattr(analyzer, "raw", analyzer) and self.plan.covers(plan)
@@ -151,6 +162,10 @@ class NoiseFigureService:
     def supports_batch(analyzer):
         return bool(getattr(analyzer, "supports_noise_figure_batch", False))
 
+    @classmethod
+    def supports_state_recall(cls, analyzer):
+        return cls.supports(analyzer) and callable(getattr(analyzer, "load_noise_figure_state", None))
+
     def calibration_for(self, analyzer, plan, fixture_id):
         return next((entry for entry in reversed(self.calibrations) if entry.covers(analyzer, plan, fixture_id)), None)
 
@@ -161,11 +176,14 @@ class NoiseFigureService:
             raise ConfigurationError("当前频谱仪驱动不支持 NF 测量")
         return method
 
-    def calibrate_groups(self, analyzer, plans, correction):
+    def calibrate_groups(self, analyzer, plans, correction, *, state_paths=None, use_state_plans=()):
         if not plans:
             raise ConfigurationError("没有可校准的 NF 频点组")
         if len(plans) > 1 and not self.supports_batch(analyzer):
             raise ConfigurationError("当前频谱仪驱动只支持逐组校准")
+        state_paths = state_paths or {}
+        if state_paths and not self.supports_state_recall(analyzer):
+            raise ConfigurationError("当前频谱仪驱动不支持载入 NF State")
         instrument = getattr(analyzer, "raw", analyzer)
         retained = tuple(entry for entry in self.calibrations if entry.restorable and entry.instrument is instrument
                          and entry.correction.fixture_id == correction.fixture_id and entry.plan not in plans)
@@ -175,16 +193,29 @@ class NoiseFigureService:
         calibrate = self._driver_method(analyzer, "calibrate_noise_figure")
         results = []
         for plan in plans:
+            state_path = state_paths.get(plan)
+            use_state_plan = bool(state_path) and plan in use_state_plans
             try:
-                token = calibrate(plan, correction, **options)
+                if state_path:
+                    recall_options = {"use_state_plan": True} if use_state_plan else {}
+                    token = analyzer.load_noise_figure_state(plan, state_path, **recall_options)
+                else:
+                    token = calibrate(plan, correction, **options)
             except InstrumentDriverError as exc:
                 if len(plans) == 1:
                     raise
-                raise InstrumentDriverError(f"本振 {plan.lo_hz / 1e6:g} MHz 校准失败：{exc}") from exc
-            results.append(NoiseFigureCalibration(instrument, plan, correction, token, datetime.now(), save_state))
-        if save_state:
+                action = "载入 State" if state_path else "校准"
+                raise InstrumentDriverError(f"本振 {plan.lo_hz / 1e6:g} MHz {action}失败：{exc}") from exc
+            state_plan = None
+            if use_state_plan:
+                frequencies, averages = token.state_plan
+                state_plan = replace(plan, rf_hz=frequencies, averages=averages)
+            results.append(NoiseFigureCalibration(instrument, plan, correction, token, datetime.now(),
+                                                  save_state or bool(state_path), state_path, state_plan))
+        automatic_states = tuple((entry.plan, entry.token) for entry in results if entry.restorable and not entry.state_path)
+        if automatic_states:
             verify = self._driver_method(analyzer, "verify_noise_figure_calibrations")
-            verify(tuple((entry.plan, entry.token) for entry in results))
+            verify(automatic_states)
         return tuple(results)
 
     def measure(self, analyzer, plan, correction, check_cancelled):
@@ -193,11 +224,15 @@ class NoiseFigureService:
         if calibration is None:
             raise ConfigurationError("当前 NF 频点、接收机或工装没有匹配的校准，请打开「噪声校准」")
         try:
-            values = measure(calibration.plan, calibration.token, check_cancelled=check_cancelled, correction=correction)
+            values = measure(calibration.plan, calibration.token, check_cancelled=check_cancelled,
+                             correction=None if calibration.state_path else correction)
         except NoiseFigureCalibrationInvalid:
             self.calibrations = tuple(entry for entry in self.calibrations if entry is not calibration)
             raise
-        self.calibrations = tuple(replace(entry, correction=correction) if entry is calibration else entry
-                                  for entry in self.calibrations)
+        if not calibration.state_path:
+            self.calibrations = tuple(replace(entry, correction=correction) if entry is calibration else entry
+                                      for entry in self.calibrations)
+        if calibration.state_plan is not None:
+            return values
         by_frequency = dict(zip(calibration.plan.rf_hz, values, strict=True))
         return tuple(by_frequency[frequency] for frequency in plan.rf_hz)

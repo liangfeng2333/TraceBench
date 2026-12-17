@@ -434,6 +434,7 @@ class SpectrumEditorTest(unittest.TestCase):
 
         modes = dialog._fields["mode"]
         modes.setCurrentIndex(modes.findData("offset"))
+        self.assertIs(modes, dialog._fields["mode"])
         frequency = dialog._fields["frequency"]
         self.assertTrue(dialog.form.isRowVisible(frequency))
         self.assertIn("偏移", dialog.form.labelForField(frequency).text())

@@ -1,13 +1,16 @@
 """主界面的噪声系数工位配置和校准对话框。"""
 
+import json
+import ntpath
 from dataclasses import replace
 
+from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
-    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QVBoxLayout, QWidget,
+    QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
-from autotesting.application.noise_figure import MAX_NOISE_FIGURE_POINTS, NoiseFigureSettings
+from autotesting.application.noise_figure import MAX_NOISE_FIGURE_POINTS, NoiseFigureCorrection, NoiseFigureSettings
 from autotesting.application.workflow_noise_figure import noise_figure_plans
 from autotesting.domain.models import ConfigurationError
 from autotesting.presentation.theme import set_role
@@ -26,6 +29,9 @@ class NoiseFigureDialog(QDialog):
         self._connected = instrument_state.connected
         self._supported = self._service.supports(instrument)
         self._batch_supported = self._service.supports_batch(instrument)
+        self._state_supported = self._connected and self._service.supports_state_recall(instrument)
+        self._instrument_key = (instrument_state.identity.split(",", 3)[:3] if instrument_state.identity
+                                else [instrument_state.model_name, instrument_state.address])
         self._save_settings = save_settings
         self._failure = ""
 
@@ -33,6 +39,8 @@ class NoiseFigureDialog(QDialog):
         compensation = QGroupBox("NF 损耗补偿", self)
         form = QFormLayout(compensation)
         settings = self._service.settings
+        self._state_paths = dict(settings.state_paths)
+        self._state_plan_keys = set(settings.state_plan_keys)
         self._front = self._loss_row(compensation, settings.front_db, main_losses[0], settings.front_in_calibration)
         self._rear = self._loss_row(compensation, settings.rear_db, main_losses[1], settings.rear_in_calibration)
         form.addRow("前级衰减", self._front[0])
@@ -61,10 +69,28 @@ class NoiseFigureDialog(QDialog):
         self._status.setObjectName("noiseCalibrationStatus")
         self._fixture = QLineEdit(settings.fixture_id, calibration)
         self._fixture.setPlaceholderText("可选，用于区分不同工装的校准")
+        state_row = QWidget(calibration)
+        state_layout = QHBoxLayout(state_row)
+        state_layout.setContentsMargins(0, 0, 0, 0)
+        self._state_path = QLineEdit(state_row)
+        self._state_path.setObjectName("noiseCalibrationStatePath")
+        self._state_path.setClearButtonEnabled(True)
+        self._state_path.setToolTip("填写仪器 Recall State 的编号（如 1、Register 1），或选择仪器上的 .state 文件。")
+        self._browse_state_button = QPushButton("浏览仪器…", state_row)
+        self._browse_state_button.clicked.connect(self._browse_state)
+        state_layout.addWidget(self._state_path, 1)
+        state_layout.addWidget(self._browse_state_button)
+        self._use_state_plan = QCheckBox("使用 State 的频点和平均次数", calibration)
+        self._use_state_plan.setObjectName("useNoiseCalibrationStatePlan")
+        self._use_state_plan.setToolTip("按 State 实际测得的频点输出和判定，仍核对本振、边带和校准状态。")
         identity = " · ".join(part for part in (instrument_state.model_name, instrument_state.address) if part)
         form.addRow("频谱仪", QLabel(identity if self._connected else "未连接", calibration))
         form.addRow("工装编号", self._fixture)
         form.addRow("校准频点组", self._plans)
+        form.addRow("State 编号或文件", state_row)
+        form.setRowVisible(state_row, self._state_supported)
+        form.addRow("", self._use_state_plan)
+        form.setRowVisible(self._use_state_plan, self._state_supported)
         form.addRow("频率覆盖", self._range)
         form.addRow("校准状态", self._status)
         layout.addWidget(calibration)
@@ -80,8 +106,10 @@ class NoiseFigureDialog(QDialog):
         close.clicked.connect(self.reject)
         layout.addWidget(buttons)
 
-        self._plans.currentIndexChanged.connect(self._refresh)
-        self._fixture.textChanged.connect(self._refresh)
+        self._plans.currentIndexChanged.connect(self._show_state_path)
+        self._fixture.textChanged.connect(self._show_state_path)
+        self._state_path.textChanged.connect(self._set_state_path)
+        self._use_state_plan.toggled.connect(self._set_use_state_plan)
         for _, mode, value, included in (self._front, self._rear):
             mode.currentIndexChanged.connect(self._refresh)
             value.valueChanged.connect(self._refresh)
@@ -89,7 +117,7 @@ class NoiseFigureDialog(QDialog):
         for _, mode, value in (self._cold, self._front_temp, self._rear_temp):
             mode.currentIndexChanged.connect(self._refresh)
             value.valueChanged.connect(self._refresh)
-        self._refresh()
+        self._show_state_path()
 
     @staticmethod
     def _value_row(parent, original, default_label, minimum, maximum, suffix):
@@ -168,6 +196,72 @@ class NoiseFigureDialog(QDialog):
             return ()
         return selected if isinstance(selected, tuple) else (selected,)
 
+    def _state_key(self, plan, fixture_id=None):
+        if fixture_id is None:
+            fixture_id = self._fixture.text().strip()
+        return json.dumps([self._instrument_key, fixture_id, plan.lo_hz, plan.averages, plan.rf_hz],
+                          separators=(",", ":"))
+
+    def _selected_state_paths(self, plans):
+        if not self._state_supported:
+            return {}
+        return {plan: path for plan in plans if (path := self._state_paths.get(self._state_key(plan)))}
+
+    def _show_state_path(self):
+        plans = self._selected_plans()
+        paths = self._selected_state_paths(plans)
+        editable = self._state_supported and len(plans) == 1
+        self._state_path.setEnabled(editable)
+        self._browse_state_button.setEnabled(editable)
+        with QSignalBlocker(self._state_path):
+            self._state_path.setText(paths.get(plans[0], "") if editable else "")
+            self._state_path.setPlaceholderText("例如 1 或仪器上的 .state 路径，留空自动校准" if editable else
+                                                f"已指定 {len(paths)} / {len(plans)} 组 · 选择单组设置")
+        self._failure = ""
+        self._refresh()
+
+    def _set_state_path(self, path):
+        plans = self._selected_plans()
+        if len(plans) == 1 and self._state_supported:
+            key = self._state_key(plans[0])
+            if path.strip():
+                self._state_paths[key] = path.strip()
+            else:
+                self._state_paths.pop(key, None)
+                self._state_plan_keys.discard(key)
+        self._failure = ""
+        self._refresh()
+
+    def _set_use_state_plan(self, checked):
+        plans = self._selected_plans()
+        if len(plans) == 1:
+            key = self._state_key(plans[0])
+            if checked:
+                self._state_plan_keys.add(key)
+            else:
+                self._state_plan_keys.discard(key)
+        self._failure = ""
+        self._refresh()
+
+    def _browse_state(self):
+        directory, accepted = QInputDialog.getText(self, "浏览仪器 State",
+                                                  "仪器上的保存目录（留空使用仪器当前目录）",
+                                                  text=ntpath.dirname(self._state_path.text()))
+        if not accepted:
+            return
+        try:
+            folder, paths = run_with_progress(self, "正在读取仪器上的 State 文件…",
+                                              lambda: self._instrument.list_noise_figure_states(directory.strip()))
+        except Exception as exc:
+            QMessageBox.warning(self, "读取仪器 State 目录失败", str(exc))
+            return
+        if not paths:
+            QMessageBox.information(self, "浏览仪器 State", f"{folder} 中没有 .state 文件。请输入仪器上的保存目录。")
+            return
+        path, accepted = QInputDialog.getItem(self, "选择校准 State", f"仪器目录  {folder}", list(paths), 0, False)
+        if accepted:
+            self._state_path.setText(path)
+
     def _settings(self):
         def manual(row):
             return row[2].value() if row[1].currentData() is True else None
@@ -178,21 +272,42 @@ class NoiseFigureDialog(QDialog):
                                    fixture_id=self._fixture.text().strip(),
                                    cold_from_source=self._cold[1].currentData() == "source",
                                    front_from_source=self._front_temp[1].currentData() == "source",
-                                   rear_from_source=self._rear_temp[1].currentData() == "source")
+                                   rear_from_source=self._rear_temp[1].currentData() == "source",
+                                   state_paths=dict(self._state_paths), state_plan_keys=tuple(sorted(self._state_plan_keys)))
 
-    def _correction(self, settings):
+    def _correction(self, settings, *, all_state=False):
+        if all_state:
+            return NoiseFigureCorrection(0, 0, None, None, None, settings.fixture_id)
         return settings.resolve(*self._main_losses)
 
     def _refresh(self):
         plans = self._selected_plans()
+        state_paths = self._selected_state_paths(plans)
+        use_state_plans = {plan for plan in state_paths if self._state_key(plan) in self._state_plan_keys}
+        self._use_state_plan.setEnabled(len(plans) == 1 and bool(state_paths))
+        with QSignalBlocker(self._use_state_plan):
+            self._use_state_plan.setChecked(len(plans) == 1 and bool(use_state_plans))
+        all_state = bool(plans) and len(state_paths) == len(plans)
+        self._calibrate_button.setText("载入 State" if all_state else "应用校准" if state_paths else "开始校准")
         can_calibrate_selection = len(plans) == 1 or (bool(plans) and self._batch_supported)
         self._calibrate_button.setEnabled(self._connected and self._supported and can_calibrate_selection)
-        self._range.setText("\n".join(
-            f"LO {plan.lo_hz / 1e6:g} MHz  ·  RF {min(plan.rf_hz) / 1e6:g}–{max(plan.rf_hz) / 1e6:g} MHz  ·  "
-            f"IF {min(plan.if_hz) / 1e6:g}–{max(plan.if_hz) / 1e6:g} MHz  ·  {len(plan.rf_hz)} 点"
-            for plan in plans) or "—")
+        matches = {}
+        coverage = []
+        for plan in plans:
+            entry = self._service.calibration_for(self._instrument, plan, self._fixture.text().strip())
+            use_state_plan = plan in use_state_plans
+            if entry and entry.state_path == state_paths.get(plan) and (entry.state_plan is not None) == use_state_plan:
+                matches[plan] = entry
+            if use_state_plan and plan not in matches:
+                coverage.append(f"LO {plan.lo_hz / 1e6:g} MHz  ·  载入后读取 State 的频点和平均次数")
+            else:
+                measured = matches[plan].state_plan if use_state_plan else plan
+                label = (f"LO {measured.lo_hz / 1e6:g} MHz  ·  RF {min(measured.rf_hz) / 1e6:g}–{max(measured.rf_hz) / 1e6:g} MHz  ·  "
+                         f"IF {min(measured.if_hz) / 1e6:g}–{max(measured.if_hz) / 1e6:g} MHz  ·  {len(measured.rf_hz)} 点")
+                coverage.append(f"{label}  ·  平均 {measured.averages} 次" if use_state_plan else label)
+        self._range.setText("\n".join(coverage) or "—")
         try:
-            correction = self._correction(self._settings())
+            correction = self._correction(self._settings(), all_state=all_state)
         except ConfigurationError as exc:
             self._status.setText(str(exc))
             self._calibrate_button.setEnabled(False)
@@ -206,19 +321,31 @@ class NoiseFigureDialog(QDialog):
         elif self._failure:
             self._status.setText(self._failure)
         else:
-            matches = [self._service.calibration_for(self._instrument, plan, correction.fixture_id) for plan in plans]
-            valid = [entry for entry in matches if entry is not None]
+            valid = tuple(matches.values())
             if not valid:
-                self._status.setText("当前频点组或工装未校准")
-            elif len(valid) != len(matches):
-                self._status.setText(f"已校准 {len(valid)} / {len(matches)} 组")
+                self._status.setText("所选 State 待载入核对" if state_paths else "当前频点组或工装未校准")
+            elif len(valid) != len(plans):
+                self._status.setText(f"已校准 {len(valid)} / {len(plans)} 组")
             else:
                 completed = max(entry.completed_at for entry in valid)
-                check = "开测时核对" if all(entry.correction == correction for entry in valid) else "开测时应用新补偿并核对校准"
+                if all(entry.state_path for entry in valid):
+                    check = "开测时 Recall State，沿用仪器补偿"
+                elif any(not entry.state_path and entry.correction != correction for entry in valid):
+                    check = "开测时应用新补偿并核对校准"
+                else:
+                    check = "开测时核对"
                 self._status.setText(f"已校准 {len(valid)} 组 · {completed:%Y-%m-%d %H:%M:%S} · {check}")
 
     def _save(self):
         settings = self._settings()
+        previous = self._service.settings
+        changed = set(previous.state_plan_keys).symmetric_difference(settings.state_plan_keys)
+        changed.update(key for key in previous.state_paths.keys() | settings.state_paths.keys()
+                       if previous.state_paths.get(key) != settings.state_paths.get(key))
+        if changed:
+            self._service.calibrations = tuple(entry for entry in self._service.calibrations if
+                                               entry.instrument is not self._instrument or
+                                               self._state_key(entry.plan, entry.correction.fixture_id) not in changed)
         self._service.settings = settings
         self._save_settings(settings)
         self._refresh()
@@ -236,23 +363,28 @@ class NoiseFigureDialog(QDialog):
         plans = self._selected_plans()
         if not self._calibrate_button.isEnabled() or not plans:
             return
-        instruction = "请将工装置于校准位，确认噪声源经校准路径接到频谱仪，且 DUT 已旁路。"
-        if len(plans) > 1:
-            instruction += f"程序将依次校准 {len(plans)} 组，完成前请保持工装在校准位。"
-        if not self._confirm_path("确认校准路径", instruction):
-            return
+        state_paths = self._selected_state_paths(plans)
+        use_state_plans = {plan for plan in state_paths if self._state_key(plan) in self._state_plan_keys}
+        automatic_count = len(plans) - len(state_paths)
+        if automatic_count:
+            instruction = "请将工装置于校准位，确认噪声源经校准路径接到频谱仪，且 DUT 已旁路。"
+            if len(plans) > 1:
+                instruction += f"其中 {automatic_count} 组将自动校准，完成前请保持工装在校准位。"
+            if not self._confirm_path("确认校准路径", instruction):
+                return
         self._save()
-        correction = self._correction(self._service.settings)
+        correction = self._correction(self._service.settings, all_state=not automatic_count)
         self._failure = ""
-        self._status.setText("校准中…")
+        self._status.setText("校准中…" if automatic_count else "正在载入 State…")
         try:
-            result = run_with_progress(self, "正在执行噪声系数校准…",
-                                       lambda: self._execution.calibrate_noise_figure_groups(plans, correction))
+            result = run_with_progress(self, "正在应用噪声系数校准…", lambda:
+                                       self._execution.calibrate_noise_figure_groups(plans, correction, state_paths=state_paths,
+                                                                                     use_state_plans=use_state_plans))
         except Exception as exc:
-            self._service.calibrations = ()
             self._failure = f"校准失败：{exc}"
             self._refresh()
             return
         self._service.calibrations += result
         self._refresh()
-        self._confirm_path("确认测量路径", "校准结果已保存。测量前请将工装恢复到测量位，并确认 DUT 路径已接通。")
+        if automatic_count:
+            self._confirm_path("确认测量路径", "校准结果已保存。测量前请将工装恢复到测量位，并确认 DUT 路径已接通。")

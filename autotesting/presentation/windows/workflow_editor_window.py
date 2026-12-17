@@ -498,7 +498,8 @@ class WorkflowEditorDialog(QDialog):
                     widget = ScrollSafeComboBox()
                     for label,data in field.choices: widget.addItem(label,data)
                     widget.setCurrentIndex(widget.findData(value))
-                    widget.currentIndexChanged.connect(self._dependent_changed)
+                    if field.key == "kind":
+                        widget.currentIndexChanged.connect(self._dependent_changed)
                 else:
                     expected = "text" if isinstance(field.choices[0][1],str) else "number"
                     widget = ValueEditor(value, symbols, labels, inputs, expected=expected,
@@ -557,10 +558,8 @@ class WorkflowEditorDialog(QDialog):
             self._fields[key].changed.connect(self._spectrum_visibility)
             self._spectrum_visibility()
         if node["action"] == "analyzer_frequency_point":
-            mode = self._fields["mode"].currentData()
-            frequency = self._fields["frequency"]
-            self.form.setRowVisible(frequency, spectrum_field_active(node["action"], "frequency", mode))
-            self.form.labelForField(frequency).setText("相对当前 Marker 的频率偏移" if mode == "offset" else "指定频率")
+            self._fields["mode"].currentIndexChanged.connect(self._spectrum_visibility)
+            self._spectrum_visibility()
 
     def _spectrum_visibility(self):
         kind = self._selected_node["action"]
@@ -571,6 +570,12 @@ class WorkflowEditorDialog(QDialog):
         elif kind == "analyzer_read_trace":
             for key in ("directory", "prefix"):
                 self.form.setRowVisible(self._fields[key], self._fields["save_csv"].value() is not False)
+        elif kind == "analyzer_frequency_point":
+            mode = self._fields["mode"].currentData()
+            frequency = self._fields["frequency"]
+            self.form.setRowVisible(frequency, spectrum_field_active(kind, "frequency", mode))
+            label = "相对当前 Marker 的频率偏移" if mode == "offset" else "指定频率"
+            self.form.labelForField(frequency).setText(label)
 
     def _column_visibility(self):
         self.form.setRowVisible(self._fields["column"],self._fields["display"].value()=="points")

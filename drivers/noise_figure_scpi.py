@@ -14,8 +14,10 @@ class NoiseFigureScpi:
             values = tuple(float(field) for field in response.strip().split(","))
         except ValueError as exc:
             raise InstrumentDriverError(f"{self.MODEL} 返回无效数值 [{command}]：{response[:160]}") from exc
-        if len(values) != count or any(not math.isfinite(value) or abs(value) >= 1e15 for value in values):
+        if count is not None and len(values) != count:
             raise InstrumentDriverError(f"{self.MODEL} 数据不完整或无效 [{command}]，预期 {count} 个数值")
+        if any(not math.isfinite(value) or abs(value) >= 1e15 for value in values):
+            raise InstrumentDriverError(f"{self.MODEL} 数据不完整或无效 [{command}]")
         return values
 
     def _nf_check_error(self, label):

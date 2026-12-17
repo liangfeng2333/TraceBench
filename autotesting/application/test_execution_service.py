@@ -84,11 +84,12 @@ class TestExecutionService:
     def calibrate_noise_figure(self, plan, correction):
         return self.calibrate_noise_figure_groups((plan,), correction)[0]
 
-    def calibrate_noise_figure_groups(self, plans, correction):
+    def calibrate_noise_figure_groups(self, plans, correction, *, state_paths=None, use_state_plans=()):
         self.begin_test_session()
         try:
             analyzer = self._instruments.spectrum_analyzer()
-            return self.noise_figure.calibrate_groups(analyzer, plans, correction)
+            return self.noise_figure.calibrate_groups(analyzer, plans, correction, state_paths=state_paths,
+                                                      use_state_plans=use_state_plans)
         finally:
             for warning in self.finish_test_session():
                 logger.warning("NF 校准后归还仪器：%s", warning)

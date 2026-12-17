@@ -1723,6 +1723,8 @@ class MainWindow(QMainWindow):
         noise_settings = self.test_execution_service.noise_figure.settings if noise_only else None
         read_front = noise_settings is None or (noise_settings.front_db is None and not noise_settings.front_in_calibration)
         read_rear = noise_settings is None or (noise_settings.rear_db is None and not noise_settings.rear_in_calibration)
+        if noise_settings is not None and self._noise_items_use_state(items):
+            read_front = read_rear = False
         front_attenuation_db = self._read_attenuation_db(self.ui.lineEdit_2, "前级衰减") if read_front else 0.0
         rear_attenuation_db = self._read_attenuation_db(self.ui.rearAttenuationEdit, "后级衰减") if read_rear else 0.0
         if front_attenuation_db is None or rear_attenuation_db is None:
@@ -1745,6 +1747,21 @@ class MainWindow(QMainWindow):
             self._show_test_warning("测试延时不正确", str(exc))
             return False
         return True
+
+    def _noise_items_use_state(self, items) -> bool:
+        instruments = self.instrument_connection_service
+        if not instruments.state("spectrum_analyzer").connected:
+            return False
+        analyzer = instruments.session("spectrum_analyzer")
+        service = self.test_execution_service.noise_figure
+        try:
+            groups = [noise_figure_plans(item) for item in items]
+        except ConfigurationError:
+            return False
+        return all(groups) and all(
+            (calibration := service.calibration_for(analyzer, plan, service.settings.fixture_id)) is not None
+            and calibration.state_path for group in groups for _, plan in group
+        )
 
     def _read_pn(self, increment: bool) -> Optional[str]:
         raw_value = self.ui.lineEdit.text().strip()

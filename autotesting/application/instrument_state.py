@@ -134,7 +134,8 @@ class _TrackedInstrument:
                             return member(*args, **kwargs)
                         finally:
                             self.invalidate("电源模式配置")
-                    if name in {"calibrate_noise_figure", "measure_noise_figure", "verify_noise_figure_calibrations"}:
+                    if name in {"calibrate_noise_figure", "load_noise_figure_state", "measure_noise_figure",
+                                "verify_noise_figure_calibrations"}:
                         # NF 校准和噪声源数据由仪器的 NF 应用持有，避免自动预置。
                         try:
                             return member(*args, **kwargs)
