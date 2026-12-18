@@ -178,6 +178,79 @@ class KeysightN9020ATest(unittest.TestCase):
                     driver.search_phase_noise_carrier()
                 self.assertEqual(3000, resource.timeout)
 
+    def test_n9020b_retries_carrier_search_after_confirmed_missing_signal(self):
+        identity = InstrumentIdentity.parse("Keysight Technologies,N9020B,MXA1,A.39.28")
+        resource = FakeVisaResource()
+        resource.query = Mock(side_effect=["0", "0", "9", '+0,"No error"', "16", "0", "0", "1", "0", "0"])
+        clock = [0.0]
+
+        def advance(seconds):
+            clock[0] += seconds
+
+        with patch("drivers.keysight_n9020a.time.monotonic", side_effect=lambda: clock[0]), \
+                patch("drivers.keysight_n9020a.time.sleep", side_effect=advance):
+            KeysightN9020A(resource, identity).search_phase_noise_carrier(timeout_seconds=2)
+
+        self.assertEqual(1, clock[0])
+        self.assertEqual(["FREQ:CARR:SEAR;*OPC"] * 2, resource.writes)
+        self.assertEqual(["STAT:QUES:INT:SIGN:EVEN?", "*ESR?", "*ESR?", "SYST:ERR?",
+                          "STAT:QUES:INT:SIGN:EVEN?", "STAT:QUES:INT:SIGN:EVEN?", "*ESR?", "*ESR?",
+                          "STAT:QUES:INT:SIGN:EVEN?", "STAT:QUES:INT:SIGN:COND?"],
+                         [call.args[0] for call in resource.query.call_args_list])
+        self.assertEqual(3000, resource.timeout)
+
+    def test_n9020b_rejects_persistent_missing_carrier_after_retry(self):
+        identity = InstrumentIdentity.parse("Keysight Technologies,N9020B,MXA1,A.39.28")
+        resource = FakeVisaResource()
+        resource.query = Mock(side_effect=["0", "0", "9", '+0,"No error"', "0", "16", "0", "0", "1", "0", "16"])
+        clock = [0.0]
+
+        def advance(seconds):
+            clock[0] += seconds
+
+        with patch("drivers.keysight_n9020a.time.monotonic", side_effect=lambda: clock[0]), \
+                patch("drivers.keysight_n9020a.time.sleep", side_effect=advance):
+            with self.assertRaisesRegex(InstrumentDriverError, "载波缺失.*待测件供电"):
+                KeysightN9020A(resource, identity).search_phase_noise_carrier(timeout_seconds=2)
+        self.assertEqual(["FREQ:CARR:SEAR;*OPC"] * 2, resource.writes)
+        self.assertEqual(3000, resource.timeout)
+
+    def test_n9020b_reports_esr_and_instrument_error_without_retrying(self):
+        identity = InstrumentIdentity.parse("Keysight Technologies,N9020B,MXA1,A.39.28")
+        resource = FakeVisaResource()
+        resource.query = Mock(side_effect=["0", "0", "9", '-310,"System error"'])
+        with self.assertRaisesRegex(InstrumentDriverError, r"N9020B.*ESR=9.*-310.*待测件供电"):
+            KeysightN9020A(resource, identity).search_phase_noise_carrier()
+        self.assertEqual(["FREQ:CARR:SEAR;*OPC"], resource.writes)
+        self.assertEqual(3000, resource.timeout)
+
+    def test_n9020b_rejects_missing_carrier_when_there_is_no_time_to_retry(self):
+        identity = InstrumentIdentity.parse("Keysight Technologies,N9020B,MXA1,A.39.28")
+        resource = FakeVisaResource()
+        resource.query = Mock(side_effect=["0", "0", "9", '+0,"No error"', "0", "16"])
+        with patch("drivers.keysight_n9020a.time.sleep") as sleep:
+            with self.assertRaisesRegex(InstrumentDriverError, r"ESR=9.*载波缺失.*待测件供电"):
+                KeysightN9020A(resource, identity).search_phase_noise_carrier(timeout_seconds=0.5)
+        sleep.assert_not_called()
+        self.assertEqual(["FREQ:CARR:SEAR;*OPC"], resource.writes)
+        self.assertEqual(3000, resource.timeout)
+
+    def test_n9020b_cancellation_during_retry_wait_stops_search(self):
+        identity = InstrumentIdentity.parse("Keysight Technologies,N9020B,MXA1,A.39.28")
+        resource = FakeVisaResource()
+        resource.query = Mock(side_effect=["0", "0", "9", '+0,"No error"', "16"])
+        sleep = Mock()
+
+        def check_cancelled():
+            if sleep.called:
+                raise RuntimeError("测试已取消")
+
+        with patch("drivers.keysight_n9020a.time.sleep", sleep):
+            with self.assertRaisesRegex(RuntimeError, "测试已取消"):
+                KeysightN9020A(resource, identity).search_phase_noise_carrier(check_cancelled=check_cancelled)
+        self.assertEqual(["FREQ:CARR:SEAR;*OPC"], resource.writes)
+        self.assertEqual(3000, resource.timeout)
+
     def test_exa_rejects_ambiguous_10_mhz_auto_search_result_without_an_event(self):
         resource = FakeVisaResource()
         resource.query = Mock(side_effect=["0", "0", "1", "0", "1.0000001E+07"])
@@ -261,14 +334,37 @@ class KeysightN9020ATest(unittest.TestCase):
 
 
 class RigolDP832Test(unittest.TestCase):
+    def test_remote_local_uses_scpi_without_vxi11_or_output_changes(self):
+        resource = FakeVisaResource()
+        driver = RigolDP832(resource)
+        driver.enter_remote()
+        driver.return_to_local()
+        self.assertEqual([":SYSTem:REMote", ":SYSTem:LOCal"], resource.writes)
+        self.assertEqual([], resource.ren_operations)
+        self.assertEqual([], resource.queries)
+
+
+    def test_remote_error_after_write_includes_command_and_stops_sequence(self):
+        resource = FakeVisaResource()
+        resource.query = Mock(side_effect=['-222,"Data out of range"', '0,"No error"'])
+        driver = RigolDP832(resource)
+        with self.assertRaisesRegex(InstrumentDriverError, "SOUR1:VOLT 32.*-222"):
+            driver.set_voltage(1, 32)
+        self.assertEqual(["SOUR1:VOLT 32"], resource.writes)
+
+    def test_existing_error_is_reported_before_mode_change(self):
+        resource = FakeVisaResource()
+        resource.query = Mock(side_effect=['-113,"Undefined header"', '0,"No error"'])
+        with self.assertRaisesRegex(InstrumentDriverError, "切换模式前.*-113"):
+            RigolDP832(resource).set_power_mode("track")
+        self.assertEqual([], resource.writes)
+
+
     def test_switches_to_synchronous_tracking_and_samples_combined_power(self):
         resource = FakeVisaResource({"MEAS:POWE? CH1": "12.5", "MEAS:POWE? CH2": "15.5",
                                      "SYST:TRACKM?": "INDE", "SYST:ONOFFS?": "ON"})
         def write(command):
             resource.writes.append(command)
-            if command.startswith("OUTP:TRAC CH"):
-                channel, state = command.split()[1].split(",")
-                resource.responses[f"OUTP:TRAC? {channel}"] = state
             if command == "SYST:TRACKM SYNC":
                 resource.responses["SYST:TRACKM?"] = "SYNC"
             if command == "SYST:ONOFFS OFF":
@@ -285,6 +381,17 @@ class RigolDP832Test(unittest.TestCase):
         with self.assertRaisesRegex(InstrumentDriverError, "跟踪"):
             driver.measure_power(TRACK_POWER_CHANNEL)
         self.assertEqual(["OUTP:TRAC CH1,OFF", "OUTP:TRAC CH2,OFF"], resource.writes[-2:])
+
+        self.assertFalse(any("TRAC?" in cmd for cmd in resource.queries))
+
+    def test_tracking_voltage_mismatch_stops_before_output(self):
+        resource = FakeVisaResource({"SYST:TRACKM?": "SYNC", "SOUR1:VOLT?": "32", "SOUR2:VOLT?": "18",
+                                     "OUTP:TRAC? CH1": TimeoutError("-410")})
+        driver = RigolDP832(resource)
+        driver.set_power_mode("track")
+        with self.assertRaisesRegex(InstrumentDriverError, "CH2 18"):
+            driver.set_voltage(1, 32)
+        self.assertNotIn("OUTP CH1,ON", resource.writes)
 
     def test_power_sampling_reads_both_tracked_channels_individually(self) -> None:
         from autotesting.application.power_sampling import read_power_sample
@@ -318,14 +425,37 @@ class RigolDP832Test(unittest.TestCase):
         self.assertEqual(6.0, measurement.power_w)
 
     def test_validates_dp832_channel_limits(self) -> None:
-        driver = RigolDP832(FakeVisaResource())
+        resource = FakeVisaResource()
+        driver = RigolDP832(resource)
+        for channel in (1, 2):
+            driver.set_voltage(channel, 32.0)
+            with self.assertRaisesRegex(InstrumentDriverError, r"～32\.0:"):
+                driver.set_voltage(channel, 32.01)
+            with self.assertRaisesRegex(InstrumentDriverError, "OVP"):
+                driver.set_over_voltage_protection(channel, 33.01)
         with self.assertRaises(InstrumentDriverError):
             driver.set_voltage(3, 6.0)
         with self.assertRaises(InstrumentDriverError):
             driver.set_current(1, 4.0)
+        self.assertEqual(["SOUR1:VOLT 32", "SOUR2:VOLT 32"], resource.writes)
 
 
 class UniTUDP3305SETest(unittest.TestCase):
+    def test_validates_independent_channel_voltage_limits(self):
+        resource = FakeVisaResource()
+        driver = UniTUDP3305SE(resource)
+        for channel in (1, 2):
+            driver.set_voltage(channel, 32.0)
+            driver.set_voltage(channel, 33.0)
+            with self.assertRaisesRegex(InstrumentDriverError, r"～33\.0:"):
+                driver.set_voltage(channel, 33.01)
+            with self.assertRaisesRegex(InstrumentDriverError, "OVP"):
+                driver.set_over_voltage_protection(channel, 30.01)
+        self.assertEqual([
+            "INST CH1", "SOUR1:VOLT 32", "INST CH1", "SOUR1:VOLT 33",
+            "INST CH2", "SOUR2:VOLT 32", "INST CH2", "SOUR2:VOLT 33",
+        ], resource.writes)
+
     def test_configures_parallel_output_and_reads_voltage_current_and_power(self):
         resource = FakeVisaResource({"SOUR:MODE?": "NORMAL", "MEAS:ALL? PARA": "28.0,0.5,14.0",
                                      "MEAS:VOLT? PARA": "28.0", "MEAS:CURR? PARA": "0.5"})
@@ -398,17 +528,16 @@ class UniTUDP3305SETest(unittest.TestCase):
 
     def test_turns_off_existing_ser_output_before_switching_and_checks_parallel_limits(self):
         resource = FakeVisaResource()
-        resource.query = Mock(side_effect=["SER", "PARA", "PARA"])
+        resource.query = Mock(side_effect=["SER", "PARA", "PARA", "PARA"])
         driver = UniTUDP3305SE(resource)
         channel = PARALLEL_POWER_CHANNEL
         with patch("drivers.unit_udp3305s_e.time.sleep"):
             driver.set_power_mode("parallel")
-        with self.assertRaises(InstrumentDriverError):
-            driver.set_voltage(channel, 30.01)
+        driver.set_voltage(channel, 32)
         with self.assertRaises(InstrumentDriverError):
             driver.set_current(channel, 10.01)
         driver.set_current(channel, 10)
-        self.assertEqual(["OUTP SER,OFF", "SOUR:MODE PARA", "SOUR6:CURR 10"], resource.writes)
+        self.assertEqual(["OUTP SER,OFF", "SOUR:MODE PARA", "SOUR6:VOLT 32", "SOUR6:CURR 10"], resource.writes)
 
     def test_computes_channel_three_power_from_voltage_and_current(self) -> None:
         resource = FakeVisaResource({"MEAS:VOLT? CH3": "5.0", "MEAS:CURR? CH3": "0.2"})

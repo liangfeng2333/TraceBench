@@ -10,7 +10,8 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QTabWidget
 
 from autotesting.application.config_service import ConfigService
@@ -296,6 +297,22 @@ class ButtonWindowTest(ButtonTestCase):
         dialog = next(widget for widget in window.child_windows.values() if isinstance(widget, WorkflowLogDialog))
         self.assertTrue(dialog.isVisible())
         self.assertEqual(11, dialog.findChild(QTabWidget).currentWidget().chart.series()[0].count())
+
+    def test_repeated_button_curves_close_previous_result_dialogs(self):
+        window = self.curve_button()
+        window.ui.pushButton_5.click()
+        wait_until(lambda: not window._execution_active)
+        for _ in range(3):
+            previous = window.child_windows["button_result"]
+            destroyed = QSignalSpy(previous.destroyed)
+            window.ui.pushButton_5.click()
+            wait_until(lambda: not window._execution_active)
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            self.assertEqual(1, destroyed.count())
+            dialog = window.child_windows["button_result"]
+            self.assertEqual([dialog], window.findChildren(WorkflowLogDialog))
+            self.assertTrue(dialog.isVisible())
+            self.assertEqual(11, dialog.findChild(QTabWidget).currentWidget().chart.series()[0].count())
 
     def test_plain_button_result_stays_manual_and_menu_shows_latest_execution(self):
         window = self.window()

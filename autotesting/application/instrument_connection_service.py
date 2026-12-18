@@ -39,7 +39,9 @@ class InstrumentConnector(Protocol):
     def connect(self, address: str) -> InstrumentSession:
         ...
 
-    def discover(self, excluded_addresses: Tuple[str, ...] = ()) -> InstrumentScanResult:
+    def discover(
+        self, excluded_addresses: Tuple[str, ...] = (), known_addresses: Tuple[str, ...] = (),
+    ) -> InstrumentScanResult:
         ...
 
     def probe_type(self, address: str, identity: str) -> InstrumentTypeProbeResult:
@@ -113,12 +115,12 @@ class InstrumentConnectionService:
     def states(self) -> Tuple[InstrumentConnectionState, ...]:
         return tuple(self.state(item.instrument_id) for item in INSTRUMENT_DEFINITIONS)
 
-    def scan(self) -> InstrumentScanResult:
+    def scan(self, known_addresses: Tuple[str, ...] = ()) -> InstrumentScanResult:
         if self._driver_factory is None:
             raise InstrumentConnectionError("未配置仪器类型识别器")
         connected = tuple(state for state in self.states() if state.connected)
         excluded = tuple(state.address for state in connected)
-        result = self._connector.discover(excluded)
+        result = self._connector.discover(excluded, known_addresses)
         # 已连接仪器也计入扫描结果，复用身份而不再打开或关闭其会话。
         instruments = [DiscoveredInstrument(state.address, state.identity, state.instrument_id)
                        for state in connected]

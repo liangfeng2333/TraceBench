@@ -44,6 +44,10 @@ class PowerSettingsDialog(QDialog):
         self.mode = QComboBox()
         for value, label in POWER_MODES.items():
             self.mode.addItem(label, value)
+        self.mode.setToolTip(
+            "自动模式下，CH1、CH2 同电压或选择 PARA 时，DP832 使用同步跟踪，UDP3305S-E 使用并联。\n"
+            "并联会合并两路限流，请确认接线。两路需独立供电时请选择独立模式。"
+        )
         form.addRow("测试前模式", self.mode)
         self.on_enabled = QCheckBox("测试前开启")
         self.off_enabled = QCheckBox("测试后关闭")

@@ -1,5 +1,6 @@
 """通过 PyVISA 建立仪器会话。"""
 
+from concurrent.futures import ThreadPoolExecutor
 from ipaddress import IPv4Address
 from socket import gethostbyname
 from typing import Any, Callable, Optional, Protocol, Sequence, Tuple
@@ -59,6 +60,8 @@ class PyVisaInstrumentConnector:
         self._resource_manager = resource_manager
         self._owns_resource_manager = resource_manager is None
         self._resource_manager_factory = resource_manager_factory
+        # 内置后端的 VXI-11 枚举会重复广播，主动发现已覆盖当前支持的 inst0。
+        self._enumerate_resources = resource_manager is not None or resource_manager_factory is not None
         self._network_discoverer = network_discoverer or discover_vxi11
 
     @staticmethod
@@ -80,57 +83,94 @@ class PyVisaInstrumentConnector:
         except Exception as exc:
             raise PyVisaConnectionError(f"无法打开 VISA 资源 {resource_name}: {exc}") from exc
 
-    def discover(self, excluded_addresses: Sequence[str] = ()) -> InstrumentScanResult:
-        """合并 VISA 缓存与网卡主动发现，使用 inst0 协议查询身份。"""
+    def discover(
+        self, excluded_addresses: Sequence[str] = (), known_addresses: Sequence[str] = (),
+    ) -> InstrumentScanResult:
+        """并行验证已填写的 IP 和网络发现的候选设备。"""
         manager = self._get_resource_manager()
         errors = []
-        try:
-            resource_names = list(manager.list_resources("TCPIP?*::INSTR"))
-        except Exception as exc:
-            resource_names = []
-            errors.append(f"VISA 资源枚举失败，已尝试主动网络发现：{exc}")
-        try:
-            network = self._network_discoverer()
-            resource_names.extend(self.build_resource_name(address) for address in network.addresses)
-            errors.extend(network.errors)
-        except Exception as exc:
-            errors.append(f"主动网络发现失败：{exc}")
-
         instruments = []
         seen = set(excluded_addresses)
-        for resource_name in resource_names:
-            resource = None
-            try:
-                parts = resource_name.split("::")
-                if (len(parts) not in (3, 4) or not parts[0].upper().startswith("TCPIP")
-                        or parts[-1].upper() != "INSTR"):
-                    continue
-                if len(parts) == 4 and parts[2].lower() != "inst0":
-                    errors.append(f"{resource_name}：当前 IP 连接方式仅支持 inst0")
-                    continue
+
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            network_task = executor.submit(self._network_discoverer)
+            visa_task = (executor.submit(manager.list_resources, "TCPIP?*::INSTR")
+                         if self._enumerate_resources else None)
+            probes = []
+
+            def enqueue(address: str) -> None:
+                if address not in seen:
+                    seen.add(address)
+                    probes.append(executor.submit(self._identify_address, manager, address))
+
+            for address in known_addresses:
                 try:
-                    address = str(IPv4Address(parts[1]))
+                    address = str(IPv4Address(address.strip()))
                 except ValueError:
-                    address = str(IPv4Address(gethostbyname(parts[1])))
-                if address in seen:
                     continue
-                seen.add(address)
-                resource = manager.open_resource(
-                    self.build_resource_name(address),
-                    timeout=self.timeout_ms,
-                    open_timeout=self.timeout_ms,
-                )
-                identity = str(resource.query("*IDN?")).strip()
-                instruments.append(DiscoveredInstrument(address, identity))
-            except Exception as exc:
-                errors.append(f"{resource_name}：{exc}")
-            finally:
-                if resource is not None:
+                enqueue(address)
+
+            if visa_task is not None:
+                try:
+                    resource_names = visa_task.result()
+                except Exception as exc:
+                    resource_names = ()
+                    errors.append(f"VISA 资源枚举失败，已尝试主动网络发现：{exc}")
+                for resource_name in resource_names:
                     try:
-                        resource.close()
+                        address = self._address_from_resource(resource_name)
+                        if address is not None:
+                            enqueue(address)
                     except Exception as exc:
-                        errors.append(f"释放扫描会话 {resource_name} 失败：{exc}")
+                        errors.append(f"{resource_name}：{exc}")
+            try:
+                network = network_task.result()
+                errors.extend(network.errors)
+                for address in network.addresses:
+                    enqueue(address)
+            except Exception as exc:
+                errors.append(f"主动网络发现失败：{exc}")
+
+            for probe in probes:
+                result = probe.result()
+                instruments.extend(result.instruments)
+                errors.extend(result.errors)
         return InstrumentScanResult(tuple(instruments), tuple(errors))
+
+    @staticmethod
+    def _address_from_resource(resource_name: str) -> Optional[str]:
+        parts = resource_name.split("::")
+        if (len(parts) not in (3, 4) or not parts[0].upper().startswith("TCPIP")
+                or parts[-1].upper() != "INSTR"):
+            return None
+        if len(parts) == 4 and parts[2].lower() != "inst0":
+            raise ValueError("当前 IP 连接方式仅支持 inst0")
+        try:
+            return str(IPv4Address(parts[1]))
+        except ValueError:
+            return str(IPv4Address(gethostbyname(parts[1])))
+
+    def _identify_address(self, manager: VisaResourceManager, address: str) -> InstrumentScanResult:
+        resource = None
+        instruments = ()
+        errors = []
+        try:
+            resource = manager.open_resource(
+                self.build_resource_name(address),
+                timeout=self.timeout_ms,
+                open_timeout=min(self.timeout_ms, 1000),
+            )
+            identity = str(resource.query("*IDN?")).strip()
+            instruments = (DiscoveredInstrument(address, identity),)
+        except Exception as exc:
+            errors.append(f"{address}：{exc}")
+        finally:
+            if resource is not None:
+                try:
+                    resource.close()
+                except Exception as exc:
+                    errors.append(f"释放扫描会话 {address} 失败：{exc}")
+        return InstrumentScanResult(instruments, tuple(errors))
 
     def probe_type(self, address: str, identity: str) -> InstrumentTypeProbeResult:
         """每条功能查询独立建连，并用前后身份查询检查响应是否失步。"""

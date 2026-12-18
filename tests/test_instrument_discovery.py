@@ -144,9 +144,21 @@ class InstrumentDiscoveryTest(unittest.TestCase):
     def test_visa_and_network_discovery_do_not_query_same_device_twice(self):
         service = self.service({"TCPIP0::192.168.1.5::inst0::INSTR": DiscoveryResource("Rohde&Schwarz,SMB100B,1,1")})
         self.connector._network_discoverer = lambda: NetworkDiscoveryResult(("192.168.1.5",))
-        result = service.scan()
+        result = service.scan(("192.168.1.5",))
         self.assertEqual(1, len(result.instruments))
         self.assertEqual(1, len(self.manager.open_calls))
+
+    def test_saved_addresses_are_queried_even_without_a_discovery_reply(self):
+        resources = {
+            "TCPIP0::169.254.232.233::inst0::INSTR": DiscoveryResource("Rohde&Schwarz,SMB100B,1,1"),
+            "TCPIP0::169.254.232.231::inst0::INSTR": DiscoveryResource("Keysight,N9020A,1,1"),
+        }
+        service = self.service(resources)
+        with patch.object(self.manager, "list_resources", return_value=()):
+            result = service.scan((" 169.254.232.233 ", "", "169.254.232.231"))
+        self.assertEqual(["signal_source", "spectrum_analyzer"],
+                         [device.instrument_id for device in result.instruments])
+        self.assertEqual((), result.errors)
 
     def test_known_models_skip_probes_and_unknown_probe_failure_keeps_identity_visible(self):
         service = self.service({

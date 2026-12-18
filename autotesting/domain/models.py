@@ -15,11 +15,12 @@ SERIAL_COMMAND_KEYS = ("BeforeTestCommands", "AfterTestCommands")
 BUTTON_TEST_IDS = ("B1", "B2", "B3", "B4", "B5")
 # The project channel ID stays stable. The UDP3305S-E addresses PARA as SOUR6.
 PARALLEL_POWER_CHANNEL = 5
-PARALLEL_POWER_LIMITS = (30.0, 10.0)
+PARALLEL_POWER_LIMITS = (math.inf, 10.0)  # PARA 电压上限由仪器处理
 TRACK_POWER_CHANNEL = 6
+DP832_CHANNEL_LIMITS = {1: (32.0, 3.0), 2: (32.0, 3.0), 3: (5.0, 3.0)}
 POWER_CONTROL_CHANNELS = {1: "CH1", 2: "CH2", 3: "CH3", PARALLEL_POWER_CHANNEL: "PARA（CH1+CH2）"}
 POWER_SAMPLE_CHANNELS = {**POWER_CONTROL_CHANNELS, TRACK_POWER_CHANNEL: "跟踪总功耗（CH1+CH2）"}
-POWER_MODES = {"": "保持仪器模式", "independent": "独立模式", "track": "DP832 同步跟踪", "parallel": "UDP3305S-E 并联 PARA"}
+POWER_MODES = {"": "自动", "independent": "独立模式", "track": "DP832 同步跟踪", "parallel": "UDP3305S-E 并联 PARA"}
 POWER_SETTING_KEYS = ("PowerConfigEnabled", "PowerOn", "PowerOff")
 POWER_SAMPLE_CHANNEL_LABELS = {str(channel): label for channel, label in POWER_SAMPLE_CHANNELS.items()}
 
@@ -140,11 +141,13 @@ def validate_power_settings(parameters) -> None:
         if not {1, 2} <= channels.keys() or channels[1].voltage != channels[2].voltage:
             raise ConfigurationError("同步跟踪需要同时选择 CH1、CH2，并设置相同电压")
     if on.mode == "track" or parallel:
-        limits = ({1: (30.0, 3.0), 2: (30.0, 3.0), 3: (5.0, 3.0)} if on.mode == "track"
+        limits = (DP832_CHANNEL_LIMITS if on.mode == "track"
                   else {3: (6.0, 3.0), PARALLEL_POWER_CHANNEL: PARALLEL_POWER_LIMITS})
         for channel, entry in channels.items():
             voltage, current = limits[channel]
             if entry.voltage > voltage or (entry.current is not None and entry.current > current):
+                if channel == PARALLEL_POWER_CHANNEL:
+                    raise ConfigurationError("PARA 总限流不能超过 10 A")
                 raise ConfigurationError(f"{POWER_CONTROL_CHANNELS[channel]} 超出 {voltage:g} V / {current:g} A 的范围")
     if on.enabled and off.enabled and ((parallel and {1, 2}.intersection(off_channels)) or (
             on.mode in {"independent", "track"} and PARALLEL_POWER_CHANNEL in off_channels)):

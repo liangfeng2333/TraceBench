@@ -1334,7 +1334,10 @@ class MainWindow(QMainWindow):
             return
         dialog = WorkflowLogDialog(self._last_button_result, self, focus_results=True)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
-        self._register_child_window("button_result_" + uuid4().hex, dialog)
+        previous = self.child_windows.get("button_result")
+        if previous is not None:
+            previous.close()
+        self._register_child_window("button_result", dialog)
         dialog.show()
         dialog.raise_()
         dialog.activateWindow()

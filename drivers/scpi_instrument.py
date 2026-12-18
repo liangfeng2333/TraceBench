@@ -13,6 +13,18 @@ class InstrumentDriverError(RuntimeError):
     """仪器身份、参数或 SCPI 通信错误。"""
 
 
+class ScpiOperationStatusError(InstrumentDriverError):
+    """仪器在等待操作完成时报告了 ESR 错误。"""
+
+    def __init__(self, label: str, status: int, system_error: str = "") -> None:
+        self.status = status
+        self.system_error_code = system_error.partition(",")[0].strip().removeprefix("+")
+        detail = f"{label}失败（ESR={status}），仪器报告错误"
+        if self.system_error_code and self.system_error_code != "0":
+            detail += f"（SYST:ERR? {system_error}）"
+        super().__init__(detail)
+
+
 class NoiseFigureCalibrationInvalid(InstrumentDriverError):
     """当前接收链路的噪声系数校准已失效。"""
 
@@ -183,7 +195,7 @@ class ScpiInstrument:
 
     def _wait_for_scpi_operation(
         self, command: str, label: str, timeout_seconds: float,
-        check_cancelled: Optional[Callable[[], None]] = None,
+        check_cancelled: Optional[Callable[[], None]] = None, *, read_system_error: bool = False,
     ) -> None:
         timeout = require_range(f"{label}超时(s)", timeout_seconds, 0.001, 3600.0)
         with self._io_lock:
@@ -220,7 +232,15 @@ class ScpiInstrument:
                 while True:
                     status = event_status()
                     if status & 0x3C:
-                        raise InstrumentDriverError(f"{label}失败（ESR={status}），仪器报告命令或执行错误")
+                        system_error = ""
+                        if read_system_error and status & 1:
+                            try:
+                                check_remaining()
+                                system_error = self.system_error()
+                            except InstrumentDriverError:
+                                # 诊断查询失败时保留原始 ESR。
+                                pass
+                        raise ScpiOperationStatusError(label, status, system_error)
                     if status & 1:
                         return
                     time.sleep(min(0.05, check_remaining()))

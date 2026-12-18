@@ -451,7 +451,7 @@ YAML 中必须把被依赖项放在此步骤之前。
 | `set_over_voltage_protection(channel, voltage_v, enabled=True)` | 设置 OVP 及其开关 |
 | `set_over_current_protection(channel, current_a, enabled=True)` | 设置 OCP 及其开关 |
 
-DP832 支持 CH1～CH3；当前驱动限制为 CH1/CH2 0～30 V、CH3 0～5 V，各通道最大
+DP832 支持 CH1～CH3；当前驱动限制为 CH1/CH2 0～32 V（独立和同步跟踪）、CH3 0～5 V，各通道最大
 3 A。
 
 ## 12. UNI-T UDP3305S-E 电源
@@ -472,7 +472,7 @@ DP832 支持 CH1～CH3；当前驱动限制为 CH1/CH2 0～30 V、CH3 0～5 V，
 | `set_over_current_protection(channel, current_a, enabled=True)` | 设置 OCP 及其开关 |
 
 UDP3305S-E 可编程通道为 CH1～CH3；固定 5 V USB 输出 CH4 不暴露。当前驱动限制为
-CH1/CH2 0～30 V、最大 5 A，CH3 0～6 V、最大 3 A。
+独立 CH1/CH2 0～33 V、最大 5 A，CH3 0～6 V、最大 3 A，并联 PARA 可下发 32 V，电压上限由仪器处理，总限流最大 10 A。
 
 ## 13. 完成后的检查步骤
 

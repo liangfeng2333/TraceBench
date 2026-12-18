@@ -26,7 +26,7 @@ from autotesting.application.noise_figure import NoiseFigureService
 from autotesting.application.workflow_modules import walk_nodes, workflow_dependencies
 from autotesting.application.ports import SerialCommandSender, WorkflowPrompt
 from autotesting.domain.models import (
-    ConfigurationError, PARALLEL_POWER_CHANNEL, POWER_CONTROL_CHANNELS, PowerControl,
+    ConfigurationError, DP832_CHANNEL_LIMITS, PARALLEL_POWER_LIMITS, PARALLEL_POWER_CHANNEL, POWER_CONTROL_CHANNELS, PowerControl,
     ProjectConfig, TestItem, parse_serial_commands,
 )
 from autotesting.domain.test_results import TestResult, TestStatus
@@ -369,7 +369,7 @@ class TestExecutionService:
             step = self._registry.resolve(item.step)
             self._validate_dependencies(workflow_dependencies(item),
                                         self._config_service.list_test_items(), self._results)
-            power_mode_ready = self._control_power(item, item.power_on, enabled=True)
+            power_off = self._control_power(item, item.power_on, enabled=True)
             self._check_cancelled()
             self._send_serial_commands(item, "BeforeTestCommands")
             completed = False
@@ -385,8 +385,7 @@ class TestExecutionService:
             result = replace(result, metadata={**result.metadata, **sampler.metadata})
             if completed:
                 self._send_serial_commands(item, "AfterTestCommands")
-                if power_mode_ready:
-                    self._control_power(item, item.power_off, enabled=False)
+                self._control_power(item, power_off, enabled=False)
         except Exception as exc:
             self._instruments.invalidate(self._instruments.touched, "测试报错或取消")
             failed_result = replace(
@@ -434,25 +433,77 @@ class TestExecutionService:
                 continue
         return sorted(channels)
 
-    def _control_power(self, item: TestItem, control: PowerControl, *, enabled: bool) -> bool:
+    @staticmethod
+    def _power_plan(model, on: PowerControl, off: PowerControl):
+        channels = {entry.channel: entry for entry in on.channel_controls}
+        mode = on.mode
+        para = PARALLEL_POWER_CHANNEL
+        if not mode:
+            if para in channels:
+                mode = "parallel"
+                if model == "DP832":
+                    mode = "track"
+                    pair = channels.pop(para)
+                    limit = None if pair.current is None else pair.current / 2
+                    for ch in (1, 2):
+                        channels[ch] = replace(pair, channel=ch, current=limit)
+            elif model in ("DP832", "UDP3305S-E") and channels.keys() & {1, 2}:
+                mode = "independent"
+                if {1, 2} <= channels.keys() and channels[1].voltage == channels[2].voltage:
+                    if model == "DP832":
+                        mode = "track"
+                    else:
+                        mode = "parallel"
+                        first, second = channels.pop(1), channels.pop(2)
+                        if (first.current is None) != (second.current is None):
+                            raise ConfigurationError("自动并联要求 CH1、CH2 限流同时填写或同时留空")
+                        total = None if first.current is None else first.current + second.current
+                        channels[para] = replace(first, channel=para, current=total)
+        if mode in ("parallel", "track"):
+            limits = DP832_CHANNEL_LIMITS if mode == "track" else {para: PARALLEL_POWER_LIMITS, 3: (6, 3)}
+            for ch, entry in channels.items():
+                volts, amps = limits[ch]
+                if entry.voltage > volts or (entry.current is not None and entry.current > amps):
+                    if ch == para:
+                        raise ConfigurationError("PARA 总限流不能超过 10 A")
+                    raise ConfigurationError(f"{model} {POWER_CONTROL_CHANNELS[ch]} 超出 {volts:g} V / {amps:g} A 上限")
+            if off.enabled:
+                outputs = []
+                for entry in off.channel_controls:
+                    if mode == "parallel" and entry.channel in (1, 2):
+                        if not any(x.channel == para for x in outputs):
+                            outputs.append(replace(entry, channel=para))
+                    elif mode == "track" and entry.channel == para:
+                        outputs.extend(replace(entry, channel=ch) for ch in (1, 2))
+                    else:
+                        outputs.append(entry)
+                off = replace(off, channels=tuple(outputs))
+        return mode, tuple(channels.values()), off
+
+    def _control_power(self, item: TestItem, control: PowerControl, *, enabled: bool) -> PowerControl:
+        off = item.power_off
         if not control.enabled or not item.power_config_enabled:
-            return True
+            return off
+        channels = control.channel_controls
         mode = control.mode
-        if enabled and not mode and any(entry.channel == PARALLEL_POWER_CHANNEL for entry in control.channel_controls):
-            mode = "parallel"
         try:
             supply = self._instruments.power_supply()
         except Exception as exc:
+            selected = {c.channel for c in channels}
+            if enabled and (mode or PARALLEL_POWER_CHANNEL in selected or {1, 2} <= selected):
+                raise RuntimeError(f"测试前获取电源失败: {exc}") from exc
             logger.warning("测试项 %s 获取电源失败，继续测试: %s", item.item_id, exc)
-            return not mode
+            return off
+        if enabled:
+            model = getattr(supply, "MODEL", "")
+            mode, channels, off = self._power_plan(model, control, off)
+            if mode:
+                try:
+                    supply.set_power_mode(mode)
+                except Exception as exc:
+                    raise RuntimeError(f"{model} 切换电源模式 {mode} 失败: {exc}") from exc
         ready = []
-        if enabled and mode:
-            try:
-                supply.set_power_mode(mode)
-            except Exception as exc:
-                logger.warning("测试项 %s 切换电源模式 %s 失败，继续测试: %s", item.item_id, mode, exc)
-                return False
-        for channel in control.channel_controls:
+        for channel in channels:
             try:
                 if enabled:
                     if mode != "track" or channel.channel != 2:
@@ -461,28 +512,23 @@ class TestExecutionService:
                         supply.set_current(channel.channel, channel.current)
                 ready.append(channel.channel)
             except Exception as exc:
+                if mode:
+                    raise RuntimeError(f"配置电源 {POWER_CONTROL_CHANNELS[channel.channel]} 失败: {exc}") from exc
                 logger.warning("测试项 %s 配置电源 %s 失败，继续测试: %s",
                                item.item_id, POWER_CONTROL_CHANNELS[channel.channel], exc)
-        if mode == "track" and not {1, 2} <= set(ready):
-            ready = [channel for channel in ready if channel not in {1, 2}]
-        # 所有选中通道先完成设定，再在同一测试边界依次切换输出。
-        tracking_output_failed = False
         for channel in ready:
-            if tracking_output_failed and channel in {1, 2}:
-                continue
             try:
                 supply.set_output(channel, enabled)
             except Exception as exc:
-                logger.warning("测试项 %s %s电源 %s 失败，继续测试: %s",
-                               item.item_id, "开启" if enabled else "关闭", POWER_CONTROL_CHANNELS[channel], exc)
-                if mode == "track" and channel in {1, 2}:
-                    tracking_output_failed = True
-                    for paired in (1, 2):
+                if enabled and mode:
+                    for paired in ready:
                         try:
                             supply.set_output(paired, False)
                         except Exception as rollback_exc:
-                            logger.warning("测试项 %s 关闭跟踪通道 CH%s 失败: %s", item.item_id, paired, rollback_exc)
-        return True
+                            logger.warning("关闭电源 %s 失败: %s", POWER_CONTROL_CHANNELS[paired], rollback_exc)
+                    raise RuntimeError(f"开启电源 {POWER_CONTROL_CHANNELS[channel]} 失败: {exc}") from exc
+                logger.warning("测试项 %s 控制电源 %s 失败: %s", item.item_id, POWER_CONTROL_CHANNELS[channel], exc)
+        return off
 
     def _invalidate_results_from(self, item: TestItem) -> None:
         self.invalidate_results_for_items((item,))

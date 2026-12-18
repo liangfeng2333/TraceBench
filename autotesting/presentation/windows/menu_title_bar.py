@@ -1,10 +1,28 @@
 """统一绘制菜单、项目标题和窗口按钮，Windows 只负责移动与缩放。"""
 
+import ctypes
+from ctypes import wintypes
+
 from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, QTimer, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QApplication, QHBoxLayout, QLabel, QSizePolicy, QWidget
 from autotesting import APP_NAME
 from autotesting.presentation.window_effects import enable_native_rounding
+
+
+class _WindowPosition(ctypes.Structure):
+    _fields_ = [
+        ("hwnd", wintypes.HWND), ("insert_after", wintypes.HWND),
+        ("x", ctypes.c_int), ("y", ctypes.c_int),
+        ("width", ctypes.c_int), ("height", ctypes.c_int), ("flags", wintypes.UINT),
+    ]
+
+
+class _MonitorInfo(ctypes.Structure):
+    _fields_ = [
+        ("size", wintypes.DWORD), ("monitor", wintypes.RECT),
+        ("work", wintypes.RECT), ("flags", wintypes.DWORD),
+    ]
 
 
 class CaptionButton(QAbstractButton):
@@ -143,8 +161,6 @@ class MenuTitleBar(QWidget):
 
     def _native_api(self):
         if self._win32 is None:
-            import ctypes
-            from ctypes import wintypes
             api = ctypes.WinDLL("user32", use_last_error=True)
             api.ScreenToClient.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
             api.ScreenToClient.restype = wintypes.BOOL
@@ -160,9 +176,9 @@ class MenuTitleBar(QWidget):
             api.SetWindowPos.restype = wintypes.BOOL
             api.IsZoomed.argtypes = [wintypes.HWND]
             api.IsZoomed.restype = wintypes.BOOL
-            api.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
-            api.MonitorFromWindow.restype = wintypes.HANDLE
-            api.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+            api.MonitorFromRect.argtypes = [ctypes.POINTER(wintypes.RECT), wintypes.DWORD]
+            api.MonitorFromRect.restype = wintypes.HANDLE
+            api.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_MonitorInfo)]
             api.GetMonitorInfoW.restype = wintypes.BOOL
             self._win32 = api
         return self._win32
@@ -202,28 +218,33 @@ class MenuTitleBar(QWidget):
             return 2  # HTCAPTION
         return 1
 
+    def _fit_native_maximized(self, msg):
+        api = self._native_api()
+        if not api.IsZoomed(msg.hWnd) or self._window.isFullScreen():
+            return
+        position = _WindowPosition.from_address(msg.lParam)
+        if position.flags & 0x0003:  # SWP_NOSIZE | SWP_NOMOVE
+            return
+        # 原生边框的最大化外框会越过任务栏。使用目标屏幕的工作区，
+        # 让实际窗口边界与下方 WM_NCCALCSIZE 设置的客户区保持一致。
+        bounds = wintypes.RECT(position.x, position.y, position.x + position.width, position.y + position.height)
+        monitor = api.MonitorFromRect(ctypes.byref(bounds), 2)  # MONITOR_DEFAULTTONEAREST
+        info = _MonitorInfo(ctypes.sizeof(_MonitorInfo))
+        if api.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            position.x, position.y = info.work.left, info.work.top
+            position.width = info.work.right - info.work.left
+            position.height = info.work.bottom - info.work.top
+
     def native_event(self, event_type, message):
         if not self._native_caption or event_type != b"windows_generic_MSG":
             return None
-        import ctypes
-        from ctypes import wintypes
 
         msg = wintypes.MSG.from_address(int(message))
+        if msg.message == 0x0046:  # WM_WINDOWPOSCHANGING
+            self._fit_native_maximized(msg)
+            return None
         if msg.message == 0x0083 and msg.wParam:  # WM_NCCALCSIZE
             # WS_THICKFRAME 只提供系统窗口能力，实际客户区包含整个窗口。
-            # 最大化限制到屏幕工作区，避免按钮被边缘裁切或覆盖任务栏。
-            api = self._native_api()
-            if api.IsZoomed(msg.hWnd) and not self._window.isFullScreen():
-                class MonitorInfo(ctypes.Structure):
-                    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
-                                ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
-                info = MonitorInfo()
-                info.cbSize = ctypes.sizeof(info)
-                monitor = api.MonitorFromWindow(msg.hWnd, 2)
-                if api.GetMonitorInfoW(monitor, ctypes.byref(info)):
-                    rect = wintypes.RECT.from_address(msg.lParam)
-                    rect.left, rect.top = info.rcWork.left, info.rcWork.top
-                    rect.right, rect.bottom = info.rcWork.right, info.rcWork.bottom
             return True, 0
         if msg.message != 0x0084:  # WM_NCHITTEST
             return None

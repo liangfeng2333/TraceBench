@@ -1,5 +1,6 @@
 """应用的浅色主题与展示辅助函数，不依赖测试或仪器业务。"""
 
+from PySide6 import QtSvg  # noqa: F401 -- 预加载 SVG 运行库，供 Windows 安装包中的图标插件使用。
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette, QPen
 from PySide6.QtWidgets import QApplication, QStyledItemDelegate, QWidget

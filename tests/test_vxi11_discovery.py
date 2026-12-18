@@ -3,10 +3,11 @@
 import socket
 import struct
 import unittest
+from ipaddress import IPv4Address
 from unittest.mock import MagicMock, patch
 
 from drivers.vxi11_discovery import (
-    NetworkDiscoveryResult, _discover_interface, _getport_request,
+    NetworkDiscoveryResult, _active_ipv4_interfaces, _discover_interface, _getport_request,
     _valid_getport_reply, discover_vxi11,
 )
 
@@ -56,17 +57,35 @@ class Vxi11DiscoveryTest(unittest.TestCase):
         self.assertEqual(254, len(targets))
         sock.__exit__.assert_called_once()
 
-    def test_large_subnet_is_bounded_and_reports_limited_discovery(self):
+    def test_active_adapter_keeps_link_local_address(self):
+        from PySide6.QtNetwork import QHostAddress, QNetworkAddressEntry, QNetworkInterface
+
+        entry = QNetworkAddressEntry()
+        entry.setIp(QHostAddress("169.254.232.254"))
+        entry.setPrefixLength(16)
+        adapter = MagicMock()
+        adapter.flags.return_value = QNetworkInterface.InterfaceFlag.IsUp
+        adapter.addressEntries.return_value = [entry]
+        with patch.object(QNetworkInterface, "allInterfaces", return_value=[adapter]):
+            self.assertEqual(("169.254.232.254/16",), _active_ipv4_interfaces())
+
+    def test_link_local_subnet_queries_broadcast_and_known_neighbors_only(self):
         sock = MagicMock()
         sock.__enter__.return_value = sock
-        sock.recvfrom.side_effect = socket.timeout()
-        with patch("drivers.vxi11_discovery.socket.socket", return_value=sock):
-            result = _discover_interface("10.1.1.1/8", 1.5)
-        self.assertEqual(1, sock.sendto.call_count)
-        self.assertIn("仅广播发现", result.errors[0])
+        sock.recvfrom.side_effect = [(reply(), ("169.254.232.232", 111)), socket.timeout()]
+        neighbors = tuple(map(IPv4Address, (
+            "169.254.232.232", "169.254.232.254", "192.168.1.1", "169.254.255.255",
+        )))
+        with patch("drivers.vxi11_discovery.socket.socket", return_value=sock), patch(
+            "drivers.vxi11_discovery.secrets.randbits", return_value=42,
+        ):
+            result = _discover_interface("169.254.232.254/16", 1.0, neighbors)
+        self.assertEqual(NetworkDiscoveryResult(("169.254.232.232",)), result)
+        self.assertEqual([("169.254.255.255", 111), ("255.255.255.255", 111), ("169.254.232.232", 111)],
+                         [call.args[1] for call in sock.sendto.call_args_list])
 
     def test_multinic_failure_does_not_hide_devices_on_instrument_network(self):
-        def scan(interface, timeout):
+        def scan(interface, timeout, neighbors):
             if interface.startswith("192.168.1."):
                 return NetworkDiscoveryResult(("192.168.1.5", "192.168.1.16"))
             raise OSError("WiFi unavailable")

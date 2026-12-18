@@ -16,16 +16,16 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QGridLayout, QHBoxLayout,
-    QLabel, QLineEdit, QPushButton, QSizePolicy,
-    QVBoxLayout, QWidget)
+    QLabel, QLineEdit, QPlainTextEdit, QPushButton,
+    QSizePolicy, QVBoxLayout, QWidget)
 
 class Ui_Form(object):
     def setupUi(self, Form):
         if not Form.objectName():
             Form.setObjectName(u"Form")
-        Form.resize(620, 143)
+        Form.resize(650, 250)
         Form.setProperty(u"windowSurface", True)
-        Form.setMinimumSize(QSize(650, 250))
+        Form.setMinimumSize(QSize(650, 0))
         self.verticalLayout_3 = QVBoxLayout(Form)
         self.verticalLayout_3.setSpacing(10)
         self.verticalLayout_3.setObjectName(u"verticalLayout_3")
@@ -138,13 +138,15 @@ class Ui_Form(object):
 
         self.verticalLayout_3.addLayout(self.horizontalLayout_2)
 
-        self.scanStatus = QLabel(Form)
+        self.scanStatus = QPlainTextEdit(Form)
         self.scanStatus.setObjectName(u"scanStatus")
-        self.scanStatus.setWordWrap(True)
-        self.scanStatus.setProperty(u"uiRole", u"muted")
+        self.scanStatus.setMinimumSize(QSize(0, 96))
+        self.scanStatus.setReadOnly(True)
+        self.scanStatus.setTabChangesFocus(True)
 
         self.verticalLayout_3.addWidget(self.scanStatus)
 
+        self.verticalLayout_3.setStretch(2, 1)
 
         self.retranslateUi(Form)
 
@@ -166,6 +168,8 @@ class Ui_Form(object):
         self.BTconnect.setText(QCoreApplication.translate("Form", u"\u8fde\u63a5", None))
         self.BTdisconnect.setText(QCoreApplication.translate("Form", u"\u65ad\u5f00", None))
         self.BTclose.setText(QCoreApplication.translate("Form", u"\u5173\u95ed", None))
-        self.scanStatus.setText("")
+#if QT_CONFIG(accessibility)
+        self.scanStatus.setAccessibleName(QCoreApplication.translate("Form", u"\u626b\u63cf\u7ed3\u679c\u4e0e\u9519\u8bef\u8be6\u60c5", None))
+#endif // QT_CONFIG(accessibility)
     # retranslateUi
 

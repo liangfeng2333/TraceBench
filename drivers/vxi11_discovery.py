@@ -3,6 +3,7 @@
 import secrets
 import socket
 import struct
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -30,9 +31,44 @@ def _active_ipv4_interfaces() -> Tuple[str, ...]:
                 continue
             address = IPv4Address(entry.ip().toString())
             prefix = entry.prefixLength()
-            if not address.is_link_local and not address.is_loopback and 0 <= prefix <= 32:
+            if not address.is_loopback and not address.is_unspecified and 0 <= prefix <= 32:
                 interfaces.add(f"{address}/{prefix}")
     return tuple(sorted(interfaces))
+
+
+def _windows_ipv4_neighbors() -> Tuple[IPv4Address, ...]:
+    """读取 Windows ARP 表中的单播邻居，供大型直连网段定向查询。"""
+    if sys.platform != "win32":
+        return ()
+
+    import ctypes
+
+    class Neighbor(ctypes.Structure):
+        _fields_ = [
+            ("interface_index", ctypes.c_uint32),
+            ("physical_length", ctypes.c_uint32),
+            ("physical_address", ctypes.c_ubyte * 8),
+            ("address", ctypes.c_uint32),
+            ("entry_type", ctypes.c_uint32),
+        ]
+
+    read_table = ctypes.windll.iphlpapi.GetIpNetTable
+    size = ctypes.c_uint32()
+    # ERROR_INSUFFICIENT_BUFFER 返回所需空间。表增长时按新大小重试一次。
+    if read_table(None, ctypes.byref(size), False) != 122:
+        return ()
+    for _ in range(2):
+        buffer = ctypes.create_string_buffer(size.value)
+        status = read_table(buffer, ctypes.byref(size), False)
+        if status == 0:
+            count = ctypes.c_uint32.from_buffer(buffer).value
+            rows = (Neighbor * count).from_buffer(buffer, ctypes.sizeof(ctypes.c_uint32))
+            return tuple(IPv4Address(struct.pack("=I", row.address)) for row in rows
+                         if row.entry_type in (3, 4) and row.physical_length
+                         and not (row.physical_address[0] & 1))
+        if status != 122:
+            break
+    return ()
 
 
 def _getport_request(transaction_id: int) -> bytes:
@@ -54,16 +90,23 @@ def _valid_getport_reply(data: bytes, transaction_id: int) -> bool:
     return status == 0 and 0 < port <= 65535
 
 
-def _discover_interface(interface: str, timeout: float) -> NetworkDiscoveryResult:
+def _discover_interface(
+    interface: str, timeout: float, neighbors: Tuple[IPv4Address, ...] = (),
+) -> NetworkDiscoveryResult:
     local = IPv4Interface(interface)
-    targets = {str(local.network.broadcast_address)} if local.network.prefixlen < 31 else set()
+    broadcast = [local.network.broadcast_address] if local.network.prefixlen < 31 else []
+    if local.ip.is_link_local:
+        # 部分仪器在链路本地地址上仅响应 255.255.255.255 的发现请求。
+        broadcast.append(IPv4Address("255.255.255.255"))
     errors = []
-    # 广播被忽略的仪器仍可响应单播。限制在最多 1024 个地址的直连网段。
+    # 小网段逐地址查询，大网段仅对操作系统已知的邻居做定向查询。
     if local.network.num_addresses <= 1024:
-        targets.update(str(address) for address in local.network.hosts() if address != local.ip)
+        unicast = set(local.network.hosts())
     else:
-        errors.append(f"{local.network} 网段较大，仅广播发现；未发现的仪器可手动填写 IP")
-    targets.discard(str(local.ip))
+        unicast = {address for address in neighbors if address in local.network}
+        unicast.difference_update((local.network.network_address, local.network.broadcast_address))
+    unicast.discard(local.ip)
+    targets = broadcast + sorted(unicast)[:1024]
     transaction_id = secrets.randbits(32)
     request = _getport_request(transaction_id)
     found = set()
@@ -73,9 +116,9 @@ def _discover_interface(interface: str, timeout: float) -> NetworkDiscoveryResul
         if hasattr(socket, "SIO_UDP_CONNRESET"):
             sock.ioctl(socket.SIO_UDP_CONNRESET, False)
         send_errors = set()
-        for target in sorted(targets, key=IPv4Address):
+        for target in targets:
             try:
-                sock.sendto(request, (target, 111))
+                sock.sendto(request, (str(target), 111))
             except OSError as exc:
                 send_errors.add(str(exc))
         errors.extend(f"{interface} 发送发现请求失败：{error}" for error in sorted(send_errors))
@@ -94,7 +137,7 @@ def _discover_interface(interface: str, timeout: float) -> NetworkDiscoveryResul
     return NetworkDiscoveryResult(tuple(sorted(found, key=IPv4Address)), tuple(errors))
 
 
-def discover_vxi11(timeout: float = 1.5) -> NetworkDiscoveryResult:
+def discover_vxi11(timeout: float = 1.0) -> NetworkDiscoveryResult:
     """并行扫描所有活动直连 IPv4 网段；单个网卡失败不影响其他网卡。"""
     try:
         interfaces = _active_ipv4_interfaces()
@@ -104,8 +147,10 @@ def discover_vxi11(timeout: float = 1.5) -> NetworkDiscoveryResult:
         return NetworkDiscoveryResult(errors=("未找到可扫描的活动 IPv4 网卡",))
     addresses = set()
     errors = []
+    neighbors = _windows_ipv4_neighbors() if any(IPv4Interface(item).network.num_addresses > 1024
+                                                 for item in interfaces) else ()
     with ThreadPoolExecutor(max_workers=min(8, len(interfaces))) as executor:
-        tasks = [(interface, executor.submit(_discover_interface, interface, timeout))
+        tasks = [(interface, executor.submit(_discover_interface, interface, timeout, neighbors))
                  for interface in interfaces]
         for interface, task in tasks:
             try:

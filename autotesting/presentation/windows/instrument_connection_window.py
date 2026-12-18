@@ -82,9 +82,10 @@ class InstrumentConnectionWindow(QWidget):
     def scan_instruments(self) -> None:
         if self.is_busy:
             return
-        self.ui.scanStatus.setText("正在扫描网络仪器并识别类型…")
+        known_addresses = tuple(line_edit.text().strip() for _, line_edit in self._controls.values())
+        self.ui.scanStatus.setPlainText("正在扫描网络仪器并识别类型…")
         self.ui.scanStatus.show()
-        self._start_operation("仪器扫描失败", self.connection_service.scan, scanning=True)
+        self._start_operation("仪器扫描失败", lambda: self.connection_service.scan(known_addresses), scanning=True)
 
     def connect_selected(self) -> None:
         if self.is_busy:
@@ -152,7 +153,7 @@ class InstrumentConnectionWindow(QWidget):
         task.wait()
         if self._scanning:
             if task.error:
-                self.ui.scanStatus.setText(f"扫描失败：{task.error}")
+                self.ui.scanStatus.setPlainText(f"扫描失败：{task.error}")
             else:
                 self._apply_scan_result(task.result)
             errors = []
@@ -220,7 +221,7 @@ class InstrumentConnectionWindow(QWidget):
             messages.append("未发现可识别的网络仪器；请检查仪器网络、VISA 配置，或手动填写 IP。")
         if result.errors:
             messages.append("部分设备扫描失败：\n" + "\n".join(result.errors))
-        self.ui.scanStatus.setText("\n".join(messages))
+        self.ui.scanStatus.setPlainText("\n".join(messages))
         for instrument_id in self._controls:
             self._refresh_model(instrument_id)
 

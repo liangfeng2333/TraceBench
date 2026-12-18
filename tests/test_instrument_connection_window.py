@@ -10,6 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
 from autotesting.application.instrument_connection_service import InstrumentConnectionService
+from autotesting.presentation.theme import STYLESHEET
 from autotesting.presentation.windows.instrument_connection_window import InstrumentConnectionWindow
 from tests.test_instrument_connection_service import FakeConnector
 from tests.qt_helpers import wait_until
@@ -127,7 +128,7 @@ class InstrumentConnectionWindowTest(unittest.TestCase):
         self.assertTrue(self.window.ui.CBPS.isChecked())
         self.assertFalse(self.window.ui.CBSS.isChecked())
         self.assertEqual([], self.connector.connect_calls)
-        self.assertIn("UNKNOWN", self.window.ui.scanStatus.text())
+        self.assertIn("UNKNOWN", self.window.ui.scanStatus.toPlainText())
         self.assertTrue(self.window.ui.BTscan.isEnabled())
 
         # 手动使用已扫描的未知类型设备，也能按 IP 显示其真实型号。
@@ -153,9 +154,9 @@ class InstrumentConnectionWindowTest(unittest.TestCase):
         self.assertEqual("SG-1000", self.window.ui.ModelSS.text())
         self.assertEqual("OTHER,SG-1000,ID1,1", self.window.ui.ModelSS.toolTip())
         self.window._apply_scan_result(InstrumentScanResult())
-        self.assertIn("已连接仪器", self.window.ui.scanStatus.text())
-        self.assertIn("SG-1000", self.window.ui.scanStatus.text())
-        self.assertNotIn("未发现", self.window.ui.scanStatus.text())
+        self.assertIn("已连接仪器", self.window.ui.scanStatus.toPlainText())
+        self.assertIn("SG-1000", self.window.ui.scanStatus.toPlainText())
+        self.assertNotIn("未发现", self.window.ui.scanStatus.toPlainText())
 
         self.window.close()
         self.window = InstrumentConnectionWindow(self.service)
@@ -178,7 +179,7 @@ class InstrumentConnectionWindowTest(unittest.TestCase):
         wait_until(lambda: not self.window.is_busy)
         self.assertEqual("192.168.1.10", self.window.ui.LEPS.text())
         self.assertEqual("UNKNOWN", self.window.ui.ModelPS.text())
-        self.assertIn("通过功能查询识别为电源", self.window.ui.scanStatus.text())
+        self.assertIn("通过功能查询识别为电源", self.window.ui.scanStatus.toPlainText())
         self.assertTrue(all(session.closed for session in manager.sessions))
         self.assertFalse(self.service.state("power_supply").connected)
 
@@ -203,7 +204,7 @@ class InstrumentConnectionWindowTest(unittest.TestCase):
             wait_until(lambda: not self.window.is_busy)
         self.assertEqual("", self.window.ui.LESS.text())
         self.assertEqual("", self.window.ui.LEPS.text())
-        self.assertIn("同时匹配信号源、电源", self.window.ui.scanStatus.text())
+        self.assertIn("同时匹配信号源、电源", self.window.ui.scanStatus.toPlainText())
 
     def test_multiple_candidates_require_choice_and_connected_ip_is_preserved(self):
         self.service.connect("signal_source", "192.168.1.99")
@@ -238,9 +239,10 @@ class InstrumentConnectionWindowTest(unittest.TestCase):
 
     def test_scan_runs_in_background_and_close_waits_for_completion(self):
         release = Event()
-        def scan():
+        def scan(known_addresses):
             release.wait(3)
             return InstrumentScanResult()
+        self.window.ui.LESS.setText("169.254.232.233")
         self.window.show()
         try:
             with patch.object(self.service, "scan", side_effect=scan) as scan_call:
@@ -255,7 +257,7 @@ class InstrumentConnectionWindowTest(unittest.TestCase):
                 self.assertTrue(self.window.isVisible())
                 release.set()
                 wait_until(lambda: not self.window.is_busy)
-                scan_call.assert_called_once()
+                scan_call.assert_called_once_with(("169.254.232.233", "", ""))
                 self.assertFalse(self.window.isVisible())
         finally:
             release.set()
@@ -265,10 +267,40 @@ class InstrumentConnectionWindowTest(unittest.TestCase):
         with patch.object(self.service, "scan", side_effect=RuntimeError("VISA unavailable")):
             self.window.scan_instruments()
             wait_until(lambda: not self.window.is_busy)
-        self.assertIn("VISA unavailable", self.window.ui.scanStatus.text())
+        self.assertIn("VISA unavailable", self.window.ui.scanStatus.toPlainText())
         self.assertTrue(self.window.ui.BTscan.isEnabled())
         self.assertTrue(self.window.ui.BTconnect.isEnabled())
         self.assertFalse(self.window.ui.LESS.isReadOnly())
+
+    def test_long_scan_errors_scroll_without_compressing_controls(self):
+        self.window.setStyleSheet(STYLESHEET)
+        self.window.show()
+        with patch.object(self.service, "scan", return_value=InstrumentScanResult()):
+            self.window.scan_instruments()
+            wait_until(lambda: not self.window.is_busy)
+        self.window.resize(self.window.minimumSize())
+        self.qt_app.processEvents()
+
+        ui = self.window.ui
+        controls = (ui.LESS, ui.LESA, ui.LEPS, *self.window._status_labels.values(),
+                    ui.BTscan, ui.BTconnect, ui.BTdisconnect, ui.BTclose)
+        before = [widget.geometry() for widget in controls]
+        error = ("169.254.232.233: VI_ERROR_RSRC_NFOUND (-1073807343): Insufficient location "
+                 "information or the requested device or resource is not present in the system.")
+        errors = InstrumentScanResult(errors=(error,) * 8 + ("最后一条错误",))
+        with patch.object(self.service, "scan", return_value=errors):
+            self.window.scan_instruments()
+            wait_until(lambda: not self.window.is_busy)
+
+        self.assertEqual(before, [widget.geometry() for widget in controls])
+        for widget in controls:
+            self.assertGreaterEqual(widget.height(), widget.minimumSizeHint().height())
+            self.assertEqual(widget.height(), widget.visibleRegion().boundingRect().height())
+        self.assertTrue(ui.scanStatus.isReadOnly())
+        self.assertTrue(ui.scanStatus.toPlainText().endswith("最后一条错误"))
+        scroll = ui.scanStatus.verticalScrollBar()
+        self.assertGreater(scroll.maximum(), 0)
+        self.assertEqual(0, scroll.value())
 
 
 if __name__ == "__main__":

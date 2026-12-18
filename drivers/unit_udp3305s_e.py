@@ -20,10 +20,11 @@ class UniTUDP3305SE(ScpiInstrument):
     MODEL = "UDP3305S-E"
     # CH4 是固定 5 V USB 输出，不作为可编程通道暴露。
     CHANNEL_LIMITS: Dict[int, Tuple[float, float]] = {
-        1: (30.0, 5.0),
-        2: (30.0, 5.0),
+        1: (33.0, 5.0),
+        2: (33.0, 5.0),
         3: (6.0, 3.0),
     }
+    _OVP_VOLTAGE_LIMITS = {1: 30.0, 2: 30.0, 3: 6.0}
 
     def __init__(
         self,
@@ -39,6 +40,13 @@ class UniTUDP3305SE(ScpiInstrument):
     def _work_mode(self) -> str:
         return self.query("SOUR:MODE?").strip().upper()
 
+    def get_power_mode(self) -> str:
+        mode = self._work_mode()
+        try:
+            return {"NORMAL": "independent", "SER": "series", "PARA": "parallel"}[mode]
+        except KeyError as exc:
+            raise InstrumentDriverError(f"无法识别 UDP3305S-E 当前模式: {mode}") from exc
+
     def set_power_mode(self, mode: str) -> None:
         if mode not in {"independent", "parallel"}:
             raise InstrumentDriverError("UDP3305S-E 支持独立或 PARA 模式配置")
@@ -53,8 +61,9 @@ class UniTUDP3305SE(ScpiInstrument):
                 self.write(f"OUTP {channel},OFF")
             self.write(f"SOUR:MODE {target}")
             time.sleep(0.5)
-            if self._work_mode() != target:
-                raise InstrumentDriverError(f"UDP3305S-E 未切换到 {target} 模式")
+            actual = self._work_mode()
+            if actual != target:
+                raise InstrumentDriverError(f"UDP3305S-E 未切换到 {target} 模式，SOUR:MODE? 返回 {actual!r}")
 
     def shutdown_outputs(self) -> None:
         with self._io_lock:
@@ -190,9 +199,8 @@ class UniTUDP3305SE(ScpiInstrument):
         self, channel: int, voltage_v: float, enabled: bool = True
     ) -> None:
         channel_number = self._validate_channel(channel)
-        maximum_voltage, _maximum_current = self.CHANNEL_LIMITS[channel_number]
         voltage = require_range(
-            f"UDP3305S-E CH{channel_number} OVP(V)", voltage_v, 0.01, maximum_voltage
+            f"UDP3305S-E CH{channel_number} OVP(V)", voltage_v, 0.01, self._OVP_VOLTAGE_LIMITS[channel_number]
         )
         with self._io_lock:
             self.select_channel(channel_number)

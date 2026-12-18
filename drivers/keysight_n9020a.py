@@ -2,6 +2,7 @@
 
 import math
 import re
+import time
 from typing import Callable, List, Optional
 
 from drivers.instrument_profiles import spectrum_family
@@ -13,10 +14,16 @@ from drivers.scpi_instrument import (
     InstrumentIdentity,
     PhaseNoiseDataNotReady,
     ScpiInstrument,
+    ScpiOperationStatusError,
     SpectrumMarker,
     format_number,
     require_range,
 )
+
+
+_MISSING_CARRIER = 1 << 4
+_CARRIER_INPUT_HINT = "请检查待测件供电、信号源 RF 输出及频谱仪 RF 输入"
+_CARRIER_RETRY_DELAY = 1.0
 
 
 class KeysightN9020A(KeysightNoiseFigure, SpectrumAnalysisMixin, ScpiInstrument):
@@ -79,14 +86,19 @@ class KeysightN9020A(KeysightNoiseFigure, SpectrumAnalysisMixin, ScpiInstrument)
         with self._io_lock:
             # 已识别的 X 系列支持该事件寄存器；不向未知兼容机型发送额外命令。
             check_signal = self._identity is not None and spectrum_family(self._identity) == "x_series"
+            model = self._identity.model if self._identity is not None else self.MODEL
+            label = f"{model} 载波搜索"
+            if model.upper() == "N9020B" and check_signal:
+                self._search_n9020b_phase_noise_carrier(label, timeout_seconds, check_cancelled)
+                return
             if check_signal:
                 require_range("载波搜索超时(s)", timeout_seconds, 0.001, 3600.0)
                 if check_cancelled is not None:
                     check_cancelled()
-                self._phase_noise_signal_events()  # 读后清零，只检查本次搜索产生的事件。
-            self._wait_for_scpi_operation("FREQ:CARR:SEAR", "N9020A 载波搜索", timeout_seconds, check_cancelled)
-            if check_signal and self._phase_noise_signal_events() & (1 << 4):
-                raise InstrumentDriverError("相噪载波缺失或不正确，请检查待测件、RF 接线及输出电平")
+                self._phase_noise_signal_status("EVEN")  # 读后清零，只检查本次搜索产生的事件。
+            self._wait_for_scpi_operation("FREQ:CARR:SEAR", label, timeout_seconds, check_cancelled)
+            if check_signal and self._phase_noise_signal_status("EVEN") & _MISSING_CARRIER:
+                raise InstrumentDriverError(f"相噪载波缺失或不正确，{_CARRIER_INPUT_HINT}")
             if self._identity is not None and self._identity.model.upper() == "N9010A":
                 carrier = self.query_float("SENS:FREQ:CARR?")
                 # EXA 实测无 RF 时可能回落到 10 MHz，且不再报告新的载波缺失事件。
@@ -95,8 +107,66 @@ class KeysightN9020A(KeysightNoiseFigure, SpectrumAnalysisMixin, ScpiInstrument)
                         "N9010A 自动搜索落在 10 MHz，无法确认相噪载波；请检查待测件输出和 RF 接线"
                     )
 
-    def _phase_noise_signal_events(self) -> int:
-        response = self.query("STAT:QUES:INT:SIGN:EVEN?")
+    def _search_n9020b_phase_noise_carrier(self, label, timeout_seconds, check_cancelled) -> None:
+        timeout = require_range("载波搜索超时(s)", timeout_seconds, 0.001, 3600.0)
+        deadline = time.monotonic() + timeout
+        previous_timeout = self._resource.timeout
+
+        def remaining() -> float:
+            if check_cancelled is not None:
+                check_cancelled()
+            seconds = deadline - time.monotonic()
+            if seconds < 0.001:
+                raise InstrumentDriverError(f"{label}超时（{timeout:g} s），未收到仪器完成确认")
+            self._resource.timeout = math.floor(seconds * 1000)
+            return seconds
+
+        def signal_status(register: str) -> int:
+            remaining()
+            return self._phase_noise_signal_status(register)
+
+        try:
+            for attempt in range(2):
+                signal_status("EVEN")
+                error = None
+                try:
+                    self._wait_for_scpi_operation(
+                        "FREQ:CARR:SEAR", label, remaining(), check_cancelled, read_system_error=True,
+                    )
+                except ScpiOperationStatusError as exc:
+                    if exc.status != 9:
+                        raise
+                    error = exc
+                    missing = False
+                    if exc.system_error_code in {"0", "211"}:
+                        try:
+                            missing = (signal_status("EVEN") & _MISSING_CARRIER
+                                       or signal_status("COND") & _MISSING_CARRIER)
+                        except InstrumentDriverError:
+                            # 未确认载波缺失时保留原始仪器错误。
+                            pass
+                    if not missing:
+                        raise InstrumentDriverError(f"{error}，{_CARRIER_INPUT_HINT}") from error
+                else:
+                    # 重搜后载波缺失状态可能持续置位，没有产生新的事件。
+                    if not (signal_status("EVEN") & _MISSING_CARRIER
+                            or attempt and signal_status("COND") & _MISSING_CARRIER):
+                        return
+
+                # 载波刚恢复时给待测件时间稳定，最多重搜一次。
+                retry_at = time.monotonic() + _CARRIER_RETRY_DELAY
+                if attempt or retry_at + 0.001 >= deadline:
+                    detail = f"{error}，" if error is not None else ""
+                    raise InstrumentDriverError(f"{detail}相噪载波缺失或不正确，{_CARRIER_INPUT_HINT}") from error
+                while (delay := retry_at - time.monotonic()) > 0:
+                    if check_cancelled is not None:
+                        check_cancelled()
+                    time.sleep(min(0.05, delay))
+        finally:
+            self._resource.timeout = previous_timeout
+
+    def _phase_noise_signal_status(self, register: str) -> int:
+        response = self.query(f"STAT:QUES:INT:SIGN:{register}?")
         try:
             return int(response)
         except ValueError as exc:
