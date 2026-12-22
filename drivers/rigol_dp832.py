@@ -123,8 +123,7 @@ class RigolDP832(ScpiInstrument):
             if self._tracking is tracking and sync_mode and not sync_output:
                 return
             self._tracking = None
-            self.set_output(1, False)
-            self.set_output(2, False)
+            # 重新进入远控后只重申跟踪设置，保持两路现有输出。
             if tracking and not sync_mode:
                 self._write_checked("SYST:TRACKM SYNC")
             if sync_output:

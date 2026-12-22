@@ -499,7 +499,10 @@ class TestExecutionService:
             mode, channels, off = self._power_plan(model, control, off)
             if mode:
                 try:
-                    supply.set_power_mode(mode)
+                    if model == "UDP3305S-E":
+                        supply.set_power_mode(mode, preserve_outputs=True)
+                    else:
+                        supply.set_power_mode(mode)
                 except Exception as exc:
                     raise RuntimeError(f"{model} 切换电源模式 {mode} 失败: {exc}") from exc
         ready = []
@@ -516,12 +519,17 @@ class TestExecutionService:
                     raise RuntimeError(f"配置电源 {POWER_CONTROL_CHANNELS[channel.channel]} 失败: {exc}") from exc
                 logger.warning("测试项 %s 配置电源 %s 失败，继续测试: %s",
                                item.item_id, POWER_CONTROL_CHANNELS[channel.channel], exc)
+        attempted = []
         for channel in ready:
             try:
+                if enabled:
+                    if supply.is_output_enabled(channel) is True:
+                        continue
+                    attempted.append(channel)
                 supply.set_output(channel, enabled)
             except Exception as exc:
                 if enabled and mode:
-                    for paired in ready:
+                    for paired in attempted:
                         try:
                             supply.set_output(paired, False)
                         except Exception as rollback_exc:

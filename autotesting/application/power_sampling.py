@@ -7,7 +7,7 @@ from threading import Event, Thread
 from typing import Callable, Sequence
 
 from autotesting.application.rf_test_steps import PowerSupply, TestExecutionCancelled
-from autotesting.domain.models import POWER_SAMPLE_CHANNEL_LABELS
+from autotesting.domain.models import PARALLEL_POWER_CHANNEL, POWER_SAMPLE_CHANNEL_LABELS, TRACK_POWER_CHANNEL
 from autotesting.domain.test_results import TestStatus
 
 
@@ -22,14 +22,25 @@ def read_power_sample(get_supply, channels, started_at, *, check=None, skip_disa
             check()
         try:
             supply = get_supply()
-            if skip_disabled and not supply.is_output_enabled(channel):
+            # 按仪器选择读数来源，统计和错误仍按项目配置的通道编号索引。
+            sources = (channel,)
+            if channel in (PARALLEL_POWER_CHANNEL, TRACK_POWER_CHANNEL):
+                model = getattr(supply, "MODEL", "")
+                if model == "DP832":
+                    sources = (1, 2)
+                elif model == "UDP3305S-E":
+                    sources = (PARALLEL_POWER_CHANNEL,)
+            readings = []
+            for source in sources:
+                if skip_disabled and not supply.is_output_enabled(source):
+                    continue
+                value = float(supply.measure_power(source))
+                if not math.isfinite(value) or value < 0:
+                    raise ValueError(f"功耗读数无效: {value}")
+                readings.append(value)
+            if not readings:
                 disabled.append(channel)
-                values[str(channel)] = 0.0
-                continue
-            value = float(supply.measure_power(channel))
-            if not math.isfinite(value) or value < 0:
-                raise ValueError(f"功耗读数无效: {value}")
-            values[str(channel)] = value
+            values[str(channel)] = math.fsum(readings)
         except Exception as exc:
             if check is not None and isinstance(exc, TestExecutionCancelled):
                 raise

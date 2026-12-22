@@ -374,7 +374,7 @@ class RigolDP832Test(unittest.TestCase):
         driver = RigolDP832(resource)
         driver.set_power_mode("track")
         driver.set_power_mode("track")
-        self.assertEqual(["OUTP CH1,OFF", "OUTP CH2,OFF", "SYST:TRACKM SYNC", "SYST:ONOFFS OFF",
+        self.assertEqual(["SYST:TRACKM SYNC", "SYST:ONOFFS OFF",
                           "OUTP:TRAC CH1,ON", "OUTP:TRAC CH2,ON"], resource.writes)
         self.assertEqual(28.0, driver.measure_power(TRACK_POWER_CHANNEL))
         driver.set_power_mode("independent")
@@ -392,6 +392,35 @@ class RigolDP832Test(unittest.TestCase):
         with self.assertRaisesRegex(InstrumentDriverError, "CH2 18"):
             driver.set_voltage(1, 32)
         self.assertNotIn("OUTP CH1,ON", resource.writes)
+
+    def test_para_samples_on_dp832_keep_project_key_and_skip_disabled_outputs(self):
+        from autotesting.application.power_sampling import read_power_sample
+
+        resource = FakeVisaResource({"OUTP? CH1": "ON", "OUTP? CH2": "ON",
+                                     "MEAS:POWE? CH1": "12.5", "MEAS:POWE? CH2": "15.5"})
+        driver = RigolDP832(resource)
+        for state1, state2, total in (("ON", "ON", 28), ("OFF", "ON", 15.5), ("OFF", "OFF", 0)):
+            resource.responses.update({"OUTP? CH1": state1, "OUTP? CH2": state2})
+            for _ in range(3):
+                sample = read_power_sample(lambda: driver, [5], 0, skip_disabled=True)
+                self.assertEqual({}, sample["errors"])
+                self.assertEqual({"5": total}, sample["channels"])
+                self.assertEqual([5] if total == 0 else [], sample["disabled_channels"])
+        resource.responses["MEAS:POWE? CH2"] = TimeoutError("CH2 timeout")
+        failed = read_power_sample(lambda: driver, [5], 0)
+        self.assertIn("CH2 timeout", failed["errors"]["5"])
+        self.assertEqual({}, failed["channels"])
+        self.assertEqual([], resource.writes)
+
+    def test_tracking_sample_on_udp_uses_parallel_reading_once(self):
+        from autotesting.application.power_sampling import read_power_sample
+
+        resource = FakeVisaResource({"SOUR:MODE?": "PARA", "OUTP? PARA": "ON", "MEAS:POWE? PARA": "28"})
+        driver = UniTUDP3305SE(resource)
+        sample = read_power_sample(lambda: driver, [TRACK_POWER_CHANNEL], 0, skip_disabled=True)
+        self.assertEqual({str(TRACK_POWER_CHANNEL): 28}, sample["channels"])
+        self.assertEqual(1, resource.queries.count("MEAS:POWE? PARA"))
+        self.assertEqual([], resource.writes)
 
     def test_power_sampling_reads_both_tracked_channels_individually(self) -> None:
         from autotesting.application.power_sampling import read_power_sample

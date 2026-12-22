@@ -47,7 +47,7 @@ class UniTUDP3305SE(ScpiInstrument):
         except KeyError as exc:
             raise InstrumentDriverError(f"无法识别 UDP3305S-E 当前模式: {mode}") from exc
 
-    def set_power_mode(self, mode: str) -> None:
+    def set_power_mode(self, mode: str, *, preserve_outputs: bool = False) -> None:
         if mode not in {"independent", "parallel"}:
             raise InstrumentDriverError("UDP3305S-E 支持独立或 PARA 模式配置")
         target = "PARA" if mode == "parallel" else "NORMAL"
@@ -58,7 +58,13 @@ class UniTUDP3305SE(ScpiInstrument):
             if current not in {"NORMAL", "SER", "PARA"}:
                 raise InstrumentDriverError(f"无法识别 UDP3305S-E 当前模式: {current}")
             for channel in (("CH1", "CH2") if current == "NORMAL" else (current,)):
-                self.write(f"OUTP {channel},OFF")
+                if preserve_outputs:
+                    if parse_boolean(self.query(f"OUTP? {channel}")):
+                        raise InstrumentDriverError(
+                            f"{channel} 正在供电，已保持输出。请核对接线并关闭输出后再切换到 {target}"
+                        )
+                else:
+                    self.write(f"OUTP {channel},OFF")
             self.write(f"SOUR:MODE {target}")
             time.sleep(0.5)
             actual = self._work_mode()
