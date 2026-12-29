@@ -4,7 +4,8 @@ import csv
 import math
 import ntpath
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from uuid import uuid4
 
 from drivers.instrument_profiles import is_keysight_noise_figure_analyzer
@@ -19,6 +20,7 @@ class _KeysightNFState:
     receiver_settings: tuple[str, ...]
     rf_hz: tuple[float, ...]
     project_indices: tuple[int, ...]
+    status: str = field(compare=False)
 
 
 @dataclass(frozen=True)
@@ -32,7 +34,7 @@ class _KeysightNFCalibration:
 
 class KeysightNoiseFigure(NoiseFigureScpi):
     _noise_figure_calibrated = False
-    _active_nf_state_file = None
+    noise_figure_status = None
     noise_figure_max_points = 501
     _nf_max_sweep_points = 1301
     _nf_modes = {"NFIG", "NFIGURE"}
@@ -149,14 +151,14 @@ class KeysightNoiseFigure(NoiseFigureScpi):
     def _nf_calibration_state(self, plan, *, allow_sweep=False, use_state_plan=False):
         applied = parse_boolean(self.query("NFIG:CAL:STAT?"))
         status = self.query("NFIG:CAL:COND?").strip().upper().strip("\"'")
+        if not status:
+            raise InstrumentDriverError("Keysight NF 校准状态回读为空")
         if not applied:
-            raise InstrumentDriverError(f"Keysight NF 未应用用户校准（{status}，Apply Cal OFF），请核对校准")
-        if status != "CAL":
-            raise InstrumentDriverError(f"Keysight NF 校准状态为 {status}，请重新校准")
+            status += " · Apply Cal OFF"
         frequencies, indices = self._nf_check_frequencies(plan, allow_sweep=allow_sweep, use_state_plan=use_state_plan)
         settings = tuple(self.query(command) for command in self._nf_receiver_queries)
         self._nf_check_error("无法确认 Keysight NF 校准设置")
-        return _KeysightNFState(settings, frequencies, indices)
+        return _KeysightNFState(settings, frequencies, indices, status)
 
     def _nf_write_setting(self, command):
         self.write(command)
@@ -249,11 +251,13 @@ class KeysightNoiseFigure(NoiseFigureScpi):
                 configure(f"{command} OFF")
         self._nf_check_error("无法确认 Keysight NF 补偿设置")
 
-    def _nf_save_state(self):
+    def _nf_save_state(self, plan):
         directory = self.query("MMEM:CDIR?").strip().strip('"')
         if not ntpath.isabs(directory) or any(char in directory for char in '\r\n"'):
             raise InstrumentDriverError("Keysight NF 返回无效的校准文件目录")
-        path = ntpath.join(directory, f"TraceBench_NF_{uuid4().hex}.state")
+        name = (f"TraceBench_NF_LO{plan.lo_hz / 1e6:g}_RF{plan.rf_hz[0] / 1e6:g}-{plan.rf_hz[-1] / 1e6:g}"
+                f"_{len(plan.rf_hz)}P_AVG{plan.averages}_{datetime.now():%Y%m%d_%H%M%S}_{uuid4().hex[:8]}.state")
+        path = ntpath.join(directory, name)
         self._wait_for_scpi_operation(f'MMEM:STOR:STAT "{path}"', "保存 Keysight NF 校准状态", 30)
         self._nf_check_error("保存 Keysight NF 校准状态失败")
         return path
@@ -287,7 +291,6 @@ class KeysightNoiseFigure(NoiseFigureScpi):
             return directory, tuple(sorted(files, key=str.casefold))
 
     def _nf_read_recalled_state(self, plan, path, *, register=None, manual=False, use_state_plan=False):
-        self._active_nf_state_file = None
         resource = self.raw_resource
         timeout = resource.timeout
         try:
@@ -340,7 +343,6 @@ class KeysightNoiseFigure(NoiseFigureScpi):
             if not use_state_plan and saved_averages != plan.averages:
                 raise NoiseFigureCalibrationInvalid(f"State 中的平均次数与项目的 {plan.averages} 次不一致")
             self._noise_figure_calibrated = True
-            self._active_nf_state_file = path
             state_plan = (state.rf_hz, int(saved_averages)) if use_state_plan else None
             return _KeysightNFCalibration(state, path, manual=True, register=register, state_plan=state_plan)
 
@@ -349,21 +351,26 @@ class KeysightNoiseFigure(NoiseFigureScpi):
                                              manual=calibration.manual, use_state_plan=calibration.state_plan is not None)
         if state != calibration.state:
             raise NoiseFigureCalibrationInvalid(f"本振 {plan.lo_hz / 1e6:g} MHz 的 State 校准设置已变化，请重新载入")
-        self._active_nf_state_file = calibration.state_file
+
+        return state.status
 
     def verify_noise_figure_calibrations(self, calibrations):
         with self._io_lock:
-            for plan, calibration in reversed(calibrations):
-                self._nf_recall_calibration(plan, calibration)
+            return {plan: self._nf_recall_calibration(plan, calibration) for plan, calibration in reversed(calibrations)}
 
     def calibrate_noise_figure(self, plan, correction, *, save_state=False):
+        return self._nf_prepare(plan, correction, calibrate=True, save_state=save_state)
+
+    def prepare_uncalibrated_noise_figure(self, plan, correction):
+        return self._nf_prepare(plan, correction, calibrate=False, save_state=False)
+
+    def _nf_prepare(self, plan, correction, *, calibrate, save_state):
         if len(plan.rf_hz) > self.noise_figure_max_points:
             raise InstrumentDriverError(f"Keysight NF 频率列表最多支持 {self.noise_figure_max_points} 点")
 
         configure = self._nf_write_setting
         with self._io_lock:
             self._select_noise_figure()
-            self._active_nf_state_file = None
             # 清理上一次操作留下的仪器错误，逐条检查本次校准配置。
             self.clear_status()
             with self._nf_ascii():
@@ -373,14 +380,16 @@ class KeysightNoiseFigure(NoiseFigureScpi):
                 configure("NFIG:AVER:STAT ON")
                 configure(f"NFIG:AVER:COUN {plan.averages}")
                 self._nf_apply_correction(plan, correction)
-                configure("NFIG:CAL:TYPE USER")
-                self._nf_wait("NFIG:CAL:INIT", "Keysight NF 用户校准")
-                self._nf_check_error("Keysight NF 用户校准失败")
-                configure("NFIG:CAL:STAT ON")
+                if calibrate:
+                    configure("NFIG:CAL:TYPE USER")
+                    self._nf_wait("NFIG:CAL:INIT", "Keysight NF 用户校准")
+                    self._nf_check_error("Keysight NF 用户校准失败")
+                configure("NFIG:CAL:STAT ON" if calibrate else "NFIG:CAL:STAT OFF")
                 state = self._nf_calibration_state(plan)
-            path = self._nf_save_state() if save_state else None
+                if calibrate and state.status != "CAL":
+                    raise InstrumentDriverError(f"Keysight NF 校准未成功（{state.status}），未保存 State")
+            path = self._nf_save_state(plan) if save_state else None
             self._noise_figure_calibrated = True
-            self._active_nf_state_file = path
             return _KeysightNFCalibration(state, path)
 
     def _require_nf_calibration(self, plan, calibration):
@@ -392,11 +401,14 @@ class KeysightNoiseFigure(NoiseFigureScpi):
         if state != calibration.state:
             raise NoiseFigureCalibrationInvalid("Keysight NF 校准状态或测量设置已变化，请重新校准")
 
-    def measure_noise_figure(self, plan, calibration, *, check_cancelled, correction=None):
+        return state.status
+
+    def measure_noise_figure(self, plan, calibration, *, check_cancelled, correction=None, just_loaded=False):
         with self._io_lock:
             check_cancelled()
-            if calibration.manual or (calibration.state_file and calibration.state_file != self._active_nf_state_file):
-                self._nf_recall_calibration(plan, calibration)
+            recalled = calibration.state.status if just_loaded else "CAL"
+            if not just_loaded and (calibration.manual or calibration.state_file):
+                recalled = self._nf_recall_calibration(plan, calibration)
                 check_cancelled()
             else:
                 self._select_noise_figure()
@@ -406,13 +418,18 @@ class KeysightNoiseFigure(NoiseFigureScpi):
                     if correction.front_from_source or correction.rear_from_source:
                         self._require_nf_calibration(plan, calibration)
                     self._nf_apply_correction(plan, correction, check_cancelled)
-                self._require_nf_calibration(plan, calibration)
+                before = self._require_nf_calibration(plan, calibration)
                 self._nf_wait("INIT:NFIG", "Keysight NF 噪声系数测量", check_cancelled)
                 self._nf_check_error("Keysight NF 噪声系数测量失败")
-                self._require_nf_calibration(plan, calibration)
+                after = self._require_nf_calibration(plan, calibration)
+                # 扫频中状态变化也保留告警。未应用校准时读取未经接收机修正的数据。
+                statuses = (recalled, before, after)
+                uncorrected = next((value for value in statuses if value not in {"CAL", "~CAL", "INTERPCAL"}), None)
+                self.noise_figure_status = uncorrected or next((value for value in statuses if value != "CAL"), "CAL")
+                kind = "UNC" if uncorrected else "CORR"
                 count = len(calibration.state.rf_hz)
-                noise = self._nf_values("FETC:NFIG:ARR:CORR:NFIG?", count)
-                gain = self._nf_values("FETC:NFIG:ARR:CORR:GAIN?", count)
+                noise = self._nf_values(f"FETC:NFIG:ARR:{kind}:NFIG?", count)
+                gain = self._nf_values(f"FETC:NFIG:ARR:{kind}:GAIN?", count)
                 return tuple((noise[index], gain[index]) for index in calibration.state.project_indices)
 
     def preset_for_test(self):

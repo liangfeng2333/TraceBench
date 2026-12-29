@@ -136,6 +136,17 @@ def execute_instrument(runner, node, record):
         started = runner.now()
         device = runner.context.require_spectrum_analyzer()
         runner.touched_instruments.add(device_id)
+        # 早期相噪模板只设置了信号源频率，K40 还需要载波中心频率。
+        if (getattr(device, "requires_phase_noise_center", False) is True
+                and not getattr(runner, "pn_center_set", False)
+                and "PNPoints" in runner.inputs and "SSFreq" in runner.inputs):
+            device.set_phase_noise_carrier_frequency_hz(runner.inputs["SSFreq"] * 1e6)
+        if (getattr(device, "requires_phase_noise_center", False) is True
+                and runner.inputs.get("PNPoints")):
+            reference = (runner.inputs.get("PNCarrierDbm") if runner.inputs.get("PNCarrierMHz", 0) > 0
+                         else runner.inputs.get("SSPow"))
+            device.configure_phase_noise_offsets(
+                [point["offset_hz"] for point in runner.inputs["PNPoints"]], reference)
         device.search_phase_noise_carrier(timeout_seconds=timeout, check_cancelled=runner.check)
         runner.check()
         record["detail"] = f"载波搜索完成，耗时 {runner.now() - started:.3f} s（超时上限 {timeout:g} s）"
@@ -163,6 +174,10 @@ def execute_instrument(runner, node, record):
         result, readiness_wait, peak_attempts = _read_peak(runner, device, node.get("fresh_sweep", False), window)
     else:
         result = getattr(device, method)(*arguments)
+    if node["action"] == "analyzer_phase_noise":
+        runner.pn_center_set = False
+    elif node["action"] == "analyzer_carrier_frequency":
+        runner.pn_center_set = True
     if node["action"] == "source_output":
         runner.source_enabled = arguments[0]
     if node["action"] in READINGS:

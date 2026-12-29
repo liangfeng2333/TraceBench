@@ -11,6 +11,7 @@ from autotesting.application.workflow_modules import MODULES
 DEFAULT_METHOD_VERSION = 1
 NOISE_FIGURE_METHOD = "noiseFigure"
 METHOD_VERSIONS = {
+    "testPNSteps": 4,
     "testSweep": 2,
     "testSaveSpectrum": 2,
     "testScreenshot": 2,

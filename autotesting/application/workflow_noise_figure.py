@@ -55,12 +55,13 @@ def execute_noise_figure(runner, node, record):
         raise ConfigurationError("噪声系数服务未初始化")
     runner.check()
     analyzer = context.require_spectrum_analyzer()
-    calibration = service.calibration_for(analyzer, plan, service.settings.fixture_id)
-    manual_state = calibration is not None and calibration.state_path
-    correction = (calibration.correction if manual_state else
-                  service.settings.resolve(context.front_attenuation_db, context.analyzer_amplitude_offset_db))
     runner.touched_instruments.add("spectrum_analyzer")
-    readings = service.measure(analyzer, plan, correction, runner.check)
+    calibration, correction, just_loaded = service.prepare(
+        analyzer, plan, context.front_attenuation_db, context.analyzer_amplitude_offset_db)
+    manual_state = calibration.state_path
+    readings = service.measure(analyzer, plan, correction, runner.check, just_loaded=just_loaded)
+    status = service.calibration_for(analyzer, plan, correction.fixture_id).status
+    warning = status != "CAL"
     measured_plan = calibration.state_plan or plan
     runner.check()
     noise_values, gain_values = zip(*readings, strict=True)
@@ -70,24 +71,36 @@ def execute_noise_figure(runner, node, record):
     }
     runner.variables.update({node[field]: checked_value(values) for field, values in outputs.items()})
     for rf, intermediate, (noise, gain) in zip(measured_plan.rf_hz, measured_plan.if_hz, readings, strict=True):
-        passed = _passes_bounds(noise, lower, upper, mode) if lower is not None or upper is not None else None
+        passed = _passes_bounds(noise, lower, upper, mode) if not warning and (lower is not None or upper is not None) else None
         point = MeasurementPoint(f"{rf / 1e6:g} MHz", noise, "dB", upper if upper is not None else lower, passed, {
             "frequency_hz": rf, "if_frequency_hz": intermediate, "gain_db": gain,
-            "minimum": lower, "maximum": upper,
+            "minimum": lower, "maximum": upper, "nf_calibration_status": status,
         })
         runner.measurements.append(point)
         context.record_measurement(point)
     worst = max(range(len(noise_values)), key=noise_values.__getitem__)
     record["detail"] = (f"{len(noise_values)} 点，最差 NF {noise_values[worst]:.3f} dB"
                         f" @ {measured_plan.rf_hz[worst] / 1e6:g} MHz，对应增益 {gain_values[worst]:.3f} dB")
+    if warning:
+        record["detail"] += f" · {status}，仅供参考"
+        runner.collected_metadata.setdefault("nf_warnings", []).append(f"LO {plan.lo_hz / 1e6:g} MHz · {status}")
     register = getattr(calibration.token, "register", None) if manual_state else None
+    calibrated_at = calibration.completed_at.isoformat(timespec="seconds")
+    if manual_state:
+        # 外部 State 只知道载入时间，不能把它当作实际校准时间。
+        calibrated_at = next((saved.timestamp[:19] for rows in service.settings.history.values()
+                              for saved in rows if saved.path == manual_state), None)
+    elif not calibration.restorable and service.supports_state_recall(analyzer):
+        calibrated_at = None
     runner.collected_metadata.update({
         "nf_summary": record["detail"],
         "frequency_hz": measured_plan.rf_hz[worst], "gain_db_at_worst_nf": gain_values[worst],
         "nf_averages": measured_plan.averages,
         "nf_fixture_id": correction.fixture_id,
-        "nf_calibrated_at": calibration.completed_at.isoformat(timespec="seconds"),
-        "nf_state_file": manual_state if manual_state and register is None else None,
+        "nf_calibration_status": status,
+        "nf_calibrated_at": calibrated_at,
+        "nf_state_loaded_at": calibration.completed_at.isoformat(timespec="seconds") if manual_state else None,
+        "nf_state_file": getattr(calibration.token, "state_file", None),
         "nf_state_register": register,
         "nf_applied_front_loss_db": None if manual_state else correction.front_db,
         "nf_applied_rear_loss_db": None if manual_state else correction.rear_db,

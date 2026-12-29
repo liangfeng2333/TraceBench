@@ -1,7 +1,8 @@
+import json
 import os
 import unittest
 from collections import deque
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -67,6 +68,7 @@ class _KeysightVisa(_Visa):
             "INST:SEL?": "NFIG", "FORM:DATA?": "ASC,8", "SYST:ERR?": '0,"No error"',
             "MMEM:CDIR?": r'"D:\Instrument"', "*OPC?": "1",
             "NFIG:MODE:FREQ:CONT?": "IF", "NFIG:CAL:STAT?": "1", "NFIG:CAL:COND?": "CAL",
+            "FETC:NFIG:ARR:UNC:NFIG?": "2.1,2.4", "FETC:NFIG:ARR:UNC:GAIN?": "60,59",
             "FETC:NFIG:ARR:CORR:NFIG?": "0.7,1.3", "FETC:NFIG:ARR:CORR:GAIN?": "56,54",
         })
         self.errors = deque()
@@ -116,6 +118,7 @@ class _KeysightVisa(_Visa):
             self.errors.append(self.CONVERTER_CONFLICT)
             return super().write(command)
         if header.startswith("NFIG:CORR:") and value or header in {
+            "NFIG:AVER:COUN", "NFIG:AVER:STAT", "NFIG:CAL:STAT",
             "NFIG:FREQ:LIST:DATA", "NFIG:FREQ:MODE", "NFIG:MODE:FREQ:CONT", "NFIG:MODE:DUT",
             "NFIG:MODE:DUT:LOSC", "NFIG:MODE:DOWN:LOSC:FREQ", "NFIG:MODE:DOWN:LOSC:OFFS",
         }:
@@ -331,8 +334,9 @@ class NoiseFigureIntegrationTest(unittest.TestCase):
         self.assertIn("INIT:NFIG;*OPC", visa.writes)
         self.assertFalse(any(command.startswith("FORM:DATA ") for command in visa.writes))
         visa.responses["NFIG:CAL:COND?"] = "UNCAL"
-        with self.assertRaises(NoiseFigureCalibrationInvalid):
-            driver.measure_noise_figure(plan, token, check_cancelled=lambda: None)
+        values = driver.measure_noise_figure(plan, token, check_cancelled=lambda: None)
+        self.assertEqual(((2.1, 60), (2.4, 59)), values)
+        self.assertEqual("UNCAL", driver.noise_figure_status)
 
     def test_n9020b_runs_noise_workflow_after_switching_from_spectrum_mode(self):
         for catalog in ('"SA,PNOISE,NFIGURE"', '"SA", "PNOISE", "NFIG"'):
@@ -511,11 +515,10 @@ class NoiseFigureIntegrationTest(unittest.TestCase):
                     return original_write(written)
 
                 with patch.object(visa, "write", side_effect=invalidate_on_loss_change):
-                    with self.assertRaisesRegex(NoiseFigureCalibrationInvalid, message):
-                        driver.measure_noise_figure(plan, token, check_cancelled=lambda: None,
-                                                    correction=replace(correction, front_db=2.5))
-                self.assertNotIn("INIT:NFIG;*OPC", visa.writes)
-                self.assertEqual(["NFIG:CAL:STAT?", "NFIG:CAL:COND?"], visa.queries[-2:])
+                    driver.measure_noise_figure(plan, token, check_cancelled=lambda: None,
+                                                correction=replace(correction, front_db=2.5))
+                self.assertIn("INIT:NFIG;*OPC", visa.writes)
+                self.assertIn(message, driver.noise_figure_status)
 
     def test_keysight_source_temperature_requires_connected_sns(self):
         visa = _KeysightVisa()
@@ -666,12 +669,90 @@ class NoiseFigureIntegrationTest(unittest.TestCase):
             dialog.deleteLater()
             application.processEvents()
 
-    def test_manual_state_must_match_the_plan_and_contain_an_applied_calibration(self):
+    def test_keysight_single_group_history_survives_restart_and_warns_without_stopping(self):
+        visa = _KeysightVisa()
+        visa.responses["*IDN?"] = "Keysight Technologies,N9020B,MY1,A.39.28"
+
+        def restart():
+            driver = SupportedInstrumentDriverFactory().create("spectrum_analyzer", visa)
+            return TestExecutionService(_Config(), _Provider(driver))
+
+        execution = restart()
+        (_, plan), = noise_figure_plans(nf_item())
+        for _ in range(2):
+            last = execution.calibrate_noise_figure(plan, self.settings.resolve(1, 2))
+        saved = json.loads(json.dumps(asdict(execution.noise_figure.settings)))
+        self.assertEqual(2, len(next(iter(saved["history"].values()))))
+        path = last.token.state_file
+        self.assertIn("LO9750_RF10695-10950_2P_AVG5_", path)
+        execution = restart()
+        execution.noise_figure.settings = NoiseFigureSettings.from_mapping(saved)
+        visa.state_files[path]["NFIG:CAL:COND?"] = "UNCAL"
+        result = execution.execute_test_item(nf_item(limit=5))
+        self.assertEqual(TestStatus.MEASURED, result.status)
+        self.assertEqual(2.4, result.value)
+        self.assertEqual("UNCAL", result.metadata["nf_calibration_status"])
+        self.assertEqual(path, result.metadata["nf_state_file"])
+        self.assertEqual(last.completed_at.isoformat(timespec="seconds"), result.metadata["nf_calibrated_at"])
+        self.assertTrue(all(point.passed is None for point in result.measurements))
+        visa.state_files[path]["NFIG:CAL:COND?"] = "CAL"
+        self.assertEqual(TestStatus.PASSED, execution.execute_test_item(nf_item(limit=5)).status)
+        self.assertEqual(2, visa.writes.count("NFIG:CAL:INIT;*OPC"))
+
+    def test_manual_register_reloads_after_restart_and_updates_warning_light(self):
+        application = QApplication.instance() or QApplication([])
+        visa = _KeysightVisa()
+        driver = KeysightN9030A(visa)
+        execution = TestExecutionService(_Config(), _Provider(driver))
+        item = nf_item(limit=5)
+        (_, plan), = noise_figure_plans(item)
+        visa.add_manual_state(1, plan, **{"NFIG:CAL:STAT?": "0"})
+        window = MainWindow(ConfigService(YamlConfigRepository()), test_execution_service=execution)
+        instruments = window.instrument_connection_service
+        state = InstrumentConnectionState("spectrum_analyzer", "频谱仪", "192.0.2.1", True, "N9030A")
+        try:
+            with patch.object(instruments, "state", return_value=state), patch.object(instruments, "session", return_value=driver):
+                window.load_project_config(ProjectConfig(ProjectInfo("噪声系数测试"), [item]))
+                dialog = NoiseFigureDialog(window, execution, state, driver, [item], ("1", "2"), lambda _: None)
+                dialog._state_path.setText("1")
+                dialog._save()
+                dialog.close()
+                self.assertFalse(execution.noise_figure.calibrations)
+                result = execution.execute_test_item(item)
+                self.assertEqual(TestStatus.MEASURED, result.status)
+                self.assertEqual(1, result.metadata["nf_state_register"])
+                self.assertEqual(1, visa.writes.count("*RCL 1"))
+                window._refresh_noise_calibration_button()
+                self.assertIn("Apply Cal OFF", window._noise_button.toolTip())
+                self.assertIn("#bc2525", window._noise_button.styleSheet())
+                visa.state_files[1]["NFIG:CAL:STAT?"] = "1"
+                visa.state_files[1]["NFIG:CAL:COND?"] = "INTERPCAL"
+                self.assertEqual(TestStatus.MEASURED, execution.execute_test_item(item).status)
+                window._refresh_noise_calibration_button()
+                self.assertIn("#facc15", window._noise_button.styleSheet())
+                visa.state_files[1]["NFIG:CAL:COND?"] = "CAL"
+                self.assertEqual(TestStatus.PASSED, execution.execute_test_item(item).status)
+                window._refresh_noise_calibration_button()
+                self.assertIn("#147449", window._noise_button.styleSheet())
+        finally:
+            window.close()
+            wait_until(lambda: window._shutdown_complete)
+            application.processEvents()
+
+    def test_keysight_without_matching_state_measures_without_calibration(self):
+        visa = _KeysightVisa()
+        execution = TestExecutionService(_Config(), _Provider(KeysightN9030A(visa)))
+        result = execution.execute_test_item(nf_item())
+        self.assertEqual(TestStatus.MEASURED, result.status)
+        self.assertIsNone(result.metadata["nf_calibrated_at"])
+        self.assertIn("Apply Cal OFF", result.message)
+        self.assertNotIn("NFIG:CAL:INIT;*OPC", visa.writes)
+
+    def test_manual_state_must_match_the_plan(self):
         (_, plan), = noise_figure_plans(nf_item())
         path = r"D:\Instrument\Saved.state"
         for command, response, message in (
             ("INST:SEL?", "SA", "Noise Figure 模式"),
-            ("NFIG:CAL:STAT?", "0", "未应用用户校准"),
             ("NFIG:FREQ:LIST:DATA?", "10700000000,10950000000", "RF 频点与项目不一致"),
             ("NFIG:MODE:DOWN:LOSC:FREQ?", "10600000000", "本振频率与项目不一致"),
             ("NFIG:AVER:COUN?", "10", "平均次数与项目"),

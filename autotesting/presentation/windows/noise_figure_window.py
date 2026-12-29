@@ -1,6 +1,5 @@
 """主界面的噪声系数工位配置和校准对话框。"""
 
-import json
 import ntpath
 from dataclasses import replace
 
@@ -10,7 +9,7 @@ from PySide6.QtWidgets import (
     QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
-from autotesting.application.noise_figure import MAX_NOISE_FIGURE_POINTS, NoiseFigureCorrection, NoiseFigureSettings
+from autotesting.application.noise_figure import MAX_NOISE_FIGURE_POINTS, NoiseFigureCorrection, NoiseFigureSettings, state_key
 from autotesting.application.workflow_noise_figure import noise_figure_plans
 from autotesting.domain.models import ConfigurationError
 from autotesting.presentation.theme import set_role
@@ -32,6 +31,8 @@ class NoiseFigureDialog(QDialog):
         self._state_supported = self._connected and self._service.supports_state_recall(instrument)
         self._instrument_key = (instrument_state.identity.split(",", 3)[:3] if instrument_state.identity
                                 else [instrument_state.model_name, instrument_state.address])
+        if self._state_supported:
+            self._service.bind_instrument(instrument, self._instrument_key)
         self._save_settings = save_settings
         self._failure = ""
 
@@ -80,6 +81,9 @@ class NoiseFigureDialog(QDialog):
         self._browse_state_button.clicked.connect(self._browse_state)
         state_layout.addWidget(self._state_path, 1)
         state_layout.addWidget(self._browse_state_button)
+        self._history_button = QPushButton("历史…", state_row)
+        self._history_button.clicked.connect(self._choose_history)
+        state_layout.addWidget(self._history_button)
         self._use_state_plan = QCheckBox("使用 State 的频点和平均次数", calibration)
         self._use_state_plan.setObjectName("useNoiseCalibrationStatePlan")
         self._use_state_plan.setToolTip("按 State 实际测得的频点输出和判定，仍核对本振、边带和校准状态。")
@@ -199,8 +203,16 @@ class NoiseFigureDialog(QDialog):
     def _state_key(self, plan, fixture_id=None):
         if fixture_id is None:
             fixture_id = self._fixture.text().strip()
-        return json.dumps([self._instrument_key, fixture_id, plan.lo_hz, plan.averages, plan.rf_hz],
-                          separators=(",", ":"))
+        return state_key(self._instrument_key, fixture_id, plan)
+
+    def _choose_history(self):
+        plan, = self._selected_plans()
+        rows = self._service.settings.history.get(self._state_key(plan), ())
+        labels = [f"{row.timestamp[:19].replace('T', ' ')}  ·  {ntpath.basename(row.path)}" for row in rows]
+        selected, ok = QInputDialog.getItem(self, "历史校准", "选定后按手动 State 载入，清空路径恢复自动选择",
+                                            labels, 0, False)
+        if ok:
+            self._state_path.setText(rows[labels.index(selected)].path)
 
     def _selected_state_paths(self, plans):
         if not self._state_supported:
@@ -273,6 +285,7 @@ class NoiseFigureDialog(QDialog):
                                    cold_from_source=self._cold[1].currentData() == "source",
                                    front_from_source=self._front_temp[1].currentData() == "source",
                                    rear_from_source=self._rear_temp[1].currentData() == "source",
+                                   history=self._service.settings.history,
                                    state_paths=dict(self._state_paths), state_plan_keys=tuple(sorted(self._state_plan_keys)))
 
     def _correction(self, settings, *, all_state=False):
@@ -287,6 +300,8 @@ class NoiseFigureDialog(QDialog):
         self._use_state_plan.setEnabled(len(plans) == 1 and bool(state_paths))
         with QSignalBlocker(self._use_state_plan):
             self._use_state_plan.setChecked(len(plans) == 1 and bool(use_state_plans))
+        history = self._service.settings.history
+        self._history_button.setEnabled(len(plans) == 1 and bool(history.get(self._state_key(plans[0]))))
         all_state = bool(plans) and len(state_paths) == len(plans)
         self._calibrate_button.setText("载入 State" if all_state else "应用校准" if state_paths else "开始校准")
         can_calibrate_selection = len(plans) == 1 or (bool(plans) and self._batch_supported)
@@ -322,7 +337,14 @@ class NoiseFigureDialog(QDialog):
             self._status.setText(self._failure)
         else:
             valid = tuple(matches.values())
-            if not valid:
+            warnings = [f"LO {entry.plan.lo_hz / 1e6:g} MHz · {entry.status}" for entry in valid if entry.status != "CAL"]
+            pending = [f"LO {plan.lo_hz / 1e6:g} MHz · {history[self._state_key(plan)][0].timestamp[:19].replace('T', ' ')}"
+                       for plan in plans if plan not in matches and plan not in state_paths and history.get(self._state_key(plan))]
+            if warnings:
+                self._status.setText("校准告警，仅供参考：" + "，".join(warnings))
+            elif pending:
+                self._status.setText("开测时自动恢复：" + "，".join(pending))
+            elif not valid:
                 self._status.setText("所选 State 待载入核对" if state_paths else "当前频点组或工装未校准")
             elif len(valid) != len(plans):
                 self._status.setText(f"已校准 {len(valid)} / {len(plans)} 组")
@@ -334,7 +356,8 @@ class NoiseFigureDialog(QDialog):
                     check = "开测时应用新补偿并核对校准"
                 else:
                     check = "开测时核对"
-                self._status.setText(f"已校准 {len(valid)} 组 · {completed:%Y-%m-%d %H:%M:%S} · {check}")
+                label = "载入时间 " if all(entry.state_path for entry in valid) else ""
+                self._status.setText(f"已校准 {len(valid)} 组 · {label}{completed:%Y-%m-%d %H:%M:%S} · {check}")
 
     def _save(self):
         settings = self._settings()
@@ -385,6 +408,8 @@ class NoiseFigureDialog(QDialog):
             self._refresh()
             return
         self._service.calibrations += result
+        if automatic_count and self._state_supported:
+            self._save_settings(self._service.settings)
         self._refresh()
         if automatic_count:
             self._confirm_path("确认测量路径", "校准结果已保存。测量前请将工装恢复到测量位，并确认 DUT 路径已接通。")

@@ -182,6 +182,52 @@ class WorkflowConfigurationTest(unittest.TestCase):
         self.assertEqual(original,peak['target']);self.assertEqual('输出峰值',peak['title'])
         self.assertEqual(35,self.run_flow(saved).value)
 
+    def test_p1db_limits(self):
+        from drivers.scpi_instrument import SpectrumMarker
+
+        def scan(readings, powers, force=False, stop=-18, target=0):
+            instruments = provider()
+            analyzer = instruments.spectrum_analyzer.return_value
+            analyzer.peak_marker.side_effect = [SpectrumMarker(1e9, x) for x in readings]
+            values = dict(startInPower=-30, stopInPower=stop, stopOutPower=20,
+                          forcePush=force, idealValue=target)
+            result = WorkflowTestStep().execute(
+                item(module_template("testP1dB"), WorkflowInputs=values),
+                TestExecutionContext(instruments, sleep=lambda _: None))
+            calls = instruments.signal_source.return_value.set_power_dbm.call_args_list
+            self.assertEqual(powers, [c.args[0] for c in calls])
+            self.assertEqual(len(readings), analyzer.peak_marker.call_count)
+            return result
+
+        for readings, powers in [([21], [-30]), ([10, 20], [-30, -20]),
+                                 ([0, 10, 20], [-30, -20, -29]),
+                                 ([0, 10, 1, 11, 2, 12], [-30, -20, -29, -19, -28, -18])]:
+            for force in (False, True):
+                result = scan(readings, powers, force, target=30)
+                self.assertTrue(result.passed)
+                self.assertEqual(readings[-1], result.value)
+                self.assertFalse(result.metadata["p1db_found"])
+        compressed = scan([0, 9], [-30, -20], target=15)
+        self.assertFalse(compressed.passed)
+        self.assertTrue(compressed.metadata["p1db_found"])
+        self.assertEqual(20, scan([11, 20], [-30, -20], True).value)
+        self.assertEqual(9, scan([0, 9], [-30, -20]).value)
+        full = [-30, -20, -29, -19, -28, -18]
+        self.assertEqual(9, scan([0, 9, 1, 10, 2, 11], full, True).value)
+        self.assertEqual(9, scan([0, 9], [-30, -20], True, -20).value)
+
+    def test_ideal_value_respects_declared_choices(self):
+        editor = WorkflowInputsWidget()
+        self.addCleanup(editor.close)
+        spec = dict(name="idealValue", label="Target", type="number", default=0,
+                    choices=[dict(label="Zero", value=0), dict(label="Ten", value=10)])
+        editor.set_workflow({"inputs": [spec]})
+        target = editor.editors["idealValue"]
+        target.setCurrentIndex(1)
+        self.assertEqual({"idealValue": 10}, editor.raw_overrides())
+        target.setCurrentIndex(0)
+        self.assertEqual({}, editor.raw_overrides())
+
     def test_input_controls_use_point_tables_dependency_checklists_and_interval_fields(self):
         w=module_template('testPowerConsumptionSteps');editor=WorkflowInputsWidget(references=[('Gain1','增益点1'),('Gain2','增益点2')]);self.addCleanup(editor.close)
         editor.set_workflow(w);self.assertIsInstance(editor.editors['CalcItem'],ReferencesInput)

@@ -1508,17 +1508,41 @@ class MainWindow(QMainWindow):
         service = self.test_execution_service.noise_figure
         state = self.instrument_connection_service.state("spectrum_analyzer")
         analyzer = self.instrument_connection_service.session("spectrum_analyzer") if state.connected else None
-        role = ""
+        if analyzer and service.supports_state_recall(analyzer):
+            key = state.identity.split(",", 3)[:3] if state.identity else [state.model_name, state.address]
+            service.bind_instrument(analyzer, key)
+        details = []
+        severity = 0
+        missing = False
         for item in self.selection_service.all_items():
             try:
                 plans = noise_figure_plans(item)
             except ConfigurationError:
                 continue
-            if any(service.calibration_for(analyzer, plan, service.settings.fixture_id) is None for _, plan in plans):
-                role = "primary"
-                break
+            for name, plan in plans:
+                entry = service.calibration_for(analyzer, plan, service.settings.fixture_id)
+                if entry is None:
+                    missing = True
+                    source = service.saved_source(analyzer, plan)
+                    error = source and service.recall_errors.get((id(analyzer), service.settings.fixture_id, source.plan))
+                    status = error or ("待恢复" if source else "无匹配校准")
+                    level = 4 if error else 2
+                else:
+                    status = entry.status
+                    level = 1 if status == "CAL" else 3 if status in {"~CAL", "INTERPCAL"} else 4
+                severity = max(severity, level)
+                details.append(f"{name} · {status}")
+        role = "primary" if missing else ""
         if self._noise_button.property("uiRole") != role:
             set_role(self._noise_button, role)
+        self._noise_button.setToolTip("\n".join(details) or "噪声系数配置和系统校准")
+        colors = {1: ("#147449", "white"), 2: ("#b45309", "white"),
+                  3: ("#facc15", "#422006"), 4: ("#bc2525", "white")}
+        style = ""
+        if severity and service.supports_state_recall(analyzer):
+            background, foreground = colors[severity]
+            style = f"QPushButton#noiseFigureButton {{background-color: {background}; color: {foreground};}}"
+        self._noise_button.setStyleSheet(style)
 
     def _save_noise_settings(self, settings) -> None:
         self._settings["noise_figure"] = asdict(settings)
@@ -1761,10 +1785,14 @@ class MainWindow(QMainWindow):
             groups = [noise_figure_plans(item) for item in items]
         except ConfigurationError:
             return False
-        return all(groups) and all(
-            (calibration := service.calibration_for(analyzer, plan, service.settings.fixture_id)) is not None
-            and calibration.state_path for group in groups for _, plan in group
-        )
+        def manual(plan):
+            entry = service.calibration_for(analyzer, plan, service.settings.fixture_id)
+            if entry:
+                return bool(entry.state_path)
+            source = service.saved_source(analyzer, plan)
+            return source is not None and source.saved is None
+
+        return all(groups) and all(manual(plan) for group in groups for _, plan in group)
 
     def _read_pn(self, increment: bool) -> Optional[str]:
         raw_value = self.ui.lineEdit.text().strip()
@@ -2056,6 +2084,8 @@ class MainWindow(QMainWindow):
         self._maybe_shutdown()
 
     def _write_test_result(self, row: int, item: TestItem, result: TestResult) -> None:
+        if "nf_calibration_status" in result.metadata:
+            self._refresh_noise_calibration_button()
         self._write_test_result_cells(row, item, result)
         if item.step == "testWorkflowSteps":
             payload = json.loads(json.dumps(asdict(result), ensure_ascii=False, default=str))

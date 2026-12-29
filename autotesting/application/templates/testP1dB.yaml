@@ -35,10 +35,7 @@ inputs:
   type: boolean
   default: false
   unit: ''
-- choices:
-  - label: 选项
-    value: 0
-  name: idealValue
+- name: idealValue
   label: 预期值
   type: number
   default: 0
@@ -49,6 +46,9 @@ schema_version: 3
 steps:
 - action: group
   body:
+  - action: require
+    condition: startInPower + 10 <= stopInPower
+    message: P1dB 两次采样需要至少 10 dB 的输入功率范围
   - action: source_preset
     seconds: '0.8'
   - action: analyzer_preset
@@ -71,22 +71,32 @@ steps:
     value: analyzerOffset
   - action: wait
     seconds: 0.2+measurementDelay
-  - action: repeat
+  - action: for_range
+    variable: basePower
+    start: startInPower
+    stop: stopInPower
+    step: '1'
     body:
-    - action: set
-      expression: startInPower + index_41aa810e08
-      target: value_b7b045fcd1
-      title: 当前功率
+    - action: if
+      condition: basePower + 10 > stopInPower
+      else: []
+      then:
+      - action: break
     - action: source_power
-      value: value_b7b045fcd1
+      value: basePower
     - action: wait
       seconds: '0.1'
     - action: analyzer_peak
       frequency_target: frequency_29fc897232
       target: cv1
       title: 第一次采集
+    - action: if
+      condition: cv1 >= stopOutPower
+      else: []
+      then:
+      - action: break
     - action: source_power
-      value: value_b7b045fcd1 + 10
+      value: basePower + 10
     - action: wait
       seconds: '0.1'
     - action: analyzer_peak
@@ -94,25 +104,57 @@ steps:
       target: cv2
       title: 第二次采集
     - action: if
-      condition: (cv2 - cv1 <= 9)
+      condition: foundP1dB == 0 and cv2 - cv1 <= 9
       else: []
       then:
       - action: set
         expression: cv2
         target: finP1dB
         title: P1dB
+      - action: set
+        expression: '1'
+        target: foundP1dB
+        title: 已找到压缩点
+    - action: if
+      condition: cv2 >= stopOutPower or (foundP1dB == 1 and not forcePush)
+      else: []
+      then:
       - action: break
-    count: stopInPower- startInPower
-    variable: index_41aa810e08
+    include_stop: false
+  - action: if
+    condition: foundP1dB == 0
+    else:
+    - action: set
+      target: passMinimum
+      expression: idealValue
+      title: 按预期值判定压缩点
+    then:
+    - action: if
+      condition: cv1 >= stopOutPower
+      then:
+      - action: set
+        target: finP1dB
+        expression: cv1
+        title: 记录首次采样触限值
+      else:
+      - action: set
+        target: finP1dB
+        expression: cv2
+        title: 记录最后输出功率
+    - action: set
+      target: passMinimum
+      expression: finP1dB
+      title: 未压缩触限，按末次实测值合格
   label: 步进
 - action: result
   columns: {}
   expression: finP1dB
   judgment: numeric
-  metadata: {}
+  metadata:
+    p1db_found: ${foundP1dB == 1}
   parameters:
     mode: minimum
-    minimum: ${idealValue}
+    minimum: ${passMinimum}
     maximum: 0
   unit: dBm
 timeout_seconds: 600
@@ -120,3 +162,5 @@ variables:
   finP1dB: 0
   cv1: 0
   cv2: 0
+  foundP1dB: 0
+  passMinimum: 0

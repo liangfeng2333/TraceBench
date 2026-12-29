@@ -112,7 +112,7 @@ class WorkflowInputsWidget(QWidget):
             value = values.get(spec["name"], spec["default"])
             if spec["type"] == "references" and isinstance(value,list):
                 editor = ReferencesInput(value,self.references)
-            elif spec["name"] == "idealValue" and (type(value) in (int,float) or isinstance(value,list) and len(value)==2 and all(type(v) in (int,float) for v in value)):
+            elif spec["name"] == "idealValue" and not spec.get("choices") and (type(value) in (int,float) or isinstance(value,list) and len(value)==2 and all(type(v) in (int,float) for v in value)):
                 editor = ThresholdInput(value)
             elif spec["type"] == "table":
                 editor = TableEditor(spec, value if isinstance(value, list) else [])

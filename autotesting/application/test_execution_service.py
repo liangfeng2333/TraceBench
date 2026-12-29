@@ -488,6 +488,10 @@ class TestExecutionService:
         mode = control.mode
         try:
             supply = self._instruments.power_supply()
+        except ConnectionError as exc:
+            logger.info("测试项 %s 电源未连接，跳过电源配置: %s", item.item_id, exc)
+            # 本项未接管电源，结束时也不操作中途接入的设备。
+            return PowerControl()
         except Exception as exc:
             selected = {c.channel for c in channels}
             if enabled and (mode or PARALLEL_POWER_CHANNEL in selected or {1, 2} <= selected):

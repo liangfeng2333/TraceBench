@@ -10,6 +10,7 @@ from drivers.rohde_schwarz_noise_figure import RohdeSchwarzNoiseFigure
 from drivers.scpi_instrument import (
     InstrumentDriverError,
     InstrumentIdentity,
+    PhaseNoiseDataNotReady,
     ScpiInstrument,
     SpectrumMarker,
     format_number,
@@ -25,6 +26,7 @@ _DETECTORS = {"POS": "POS", "NEG": "NEG", "SAMP": "SAMP", "AVER": "AVER", "NORM"
 
 class RohdeSchwarzFSV3030(RohdeSchwarzNoiseFigure, ScpiInstrument):
     MODEL = "FSV3030"
+    requires_phase_noise_center = True
     _LEVEL = "DISP:TRAC:Y:RLEV"
 
     def __init__(self, resource: VisaResource, identity: Optional[InstrumentIdentity] = None) -> None:
@@ -63,7 +65,20 @@ class RohdeSchwarzFSV3030(RohdeSchwarzNoiseFigure, ScpiInstrument):
         self.set_center_frequency_hz(frequency_hz)
 
     def set_phase_noise_decade_table(self, enabled: bool) -> None:
-        self.write(f"CALC:SNO:DEC {'ON' if enabled else 'OFF'}")
+        with self._io_lock:
+            self.write(f"CALC:SNO:DEC {'ON' if enabled else 'OFF'}")
+
+    def configure_phase_noise_offsets(self, offsets, carrier_dbm=None) -> None:
+        if not offsets:
+            return
+        if carrier_dbm is not None:
+            # 初始搜索电平，随后由 K40 根据实测载波跟踪。
+            self.write(f"SENS:POW:RLEV {format_number(carrier_dbm)}")
+        low = require_range("最小相噪频偏(Hz)", min(offsets), 1, 1e9)
+        high = require_range("最大相噪频偏(Hz)", max(offsets), 1, 1e9)
+        with self._io_lock:
+            self.write(f"SENS:FREQ:STAR {format_number(min(low, 100))} HZ")
+            self.write(f"SENS:FREQ:STOP {format_number(max(high, 1e6))} HZ")
 
     def set_phase_noise_averaging(self, enabled: bool) -> None:
         with self._io_lock:
@@ -83,19 +98,39 @@ class RohdeSchwarzFSV3030(RohdeSchwarzNoiseFigure, ScpiInstrument):
             self.write("SENS:FREQ:TRAC ON")
             self.write("SENS:POW:TRAC ON")
             self._wait_for_scpi_operation("INIT:IMM", f"{self.MODEL} 相噪扫描", timeout_seconds, check_cancelled)
+            status = int(self.query_float("STAT:QUES:PNO:COND?"))
+            if status & 7:
+                reason = "未找到载波" if status & 2 else ("载波验证失败" if status & 4 else "无活动迹线")
+                raise InstrumentDriverError(
+                    f"K40 {reason}（状态 {status}），请检查载波频率、输入电平和参考功率")
+
 
     def phase_noise_marker_at(self, offset_hz: float, marker: int = 1) -> float:
         with self._io_lock:
             self.position_phase_noise_marker(offset_hz, marker)
             return self.read_phase_noise_marker(marker)
 
+    @staticmethod
+    def _spot_noise(marker: int) -> str:
+        # FSV3-K40 手册 8.16.4，普通 MARK 读数不等同于 Spot Noise。
+        return f"CALC:SNO{integer_parameter('相噪标记编号', marker, 1, 5)}"
+
     def position_phase_noise_marker(self, offset_hz: float, marker: int = 1) -> None:
-        command = self._marker(marker)
+        command = self._spot_noise(marker)
         offset = require_range("相噪频偏(Hz)", offset_hz, 1, 1e9)
-        self.write(f"{command}:X {format_number(offset)} HZ")
+        with self._io_lock:
+            self.write(f"{command}:STAT ON")
+            self.write(f"{command}:X {format_number(offset)} HZ")
+            actual = self.query_float(f"{command}:X?")
+            if not math.isclose(actual, offset, rel_tol=1e-6):
+                raise InstrumentDriverError(
+                    f"K40 实际频偏 {actual:g} Hz 与请求的 {offset:g} Hz 不符，请检查扫描范围")
 
     def read_phase_noise_marker(self, marker: int = 1) -> float:
-        value = self.query_float(f"{self._marker(marker)}:Y?")
+        command = f"{self._spot_noise(marker)}:Y?"
+        value = self.query_float(command)
+        if not math.isfinite(value) or abs(value) >= 9.9e37:
+            raise PhaseNoiseDataNotReady(f"K40 相噪数据未就绪 [{command}]: {value:g}")
         return require_range("相噪测量结果(dBc/Hz)", value, -1e30, 1e30)
 
     def set_center_frequency_hz(self, frequency_hz: float) -> None:

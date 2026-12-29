@@ -1,5 +1,6 @@
 """噪声系数项目参数、工位设置和校准记录。"""
 
+import json
 import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -51,6 +52,25 @@ class NoiseFigurePlan:
                 and set(other.rf_hz).issubset(self.rf_hz))
 
 
+def state_key(instrument_key, fixture_id, plan):
+    return json.dumps([instrument_key, fixture_id, plan.lo_hz, plan.averages, plan.rf_hz], separators=(",", ":"))
+
+
+@dataclass(frozen=True)
+class SavedState:
+    path: str
+    timestamp: str
+    receiver: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class StateSource:
+    plan: NoiseFigurePlan
+    path: str
+    saved: SavedState | None
+    use_plan: bool
+
+
 @dataclass(frozen=True)
 class NoiseFigureSettings:
     front_db: float | None = None
@@ -66,6 +86,7 @@ class NoiseFigureSettings:
     rear_from_source: bool = False
     state_paths: dict[str, str] = field(default_factory=dict)
     state_plan_keys: tuple[str, ...] = ()
+    history: dict[str, tuple[SavedState, ...]] = field(default_factory=dict)
 
     @classmethod
     def from_mapping(cls, data):
@@ -87,7 +108,25 @@ class NoiseFigureSettings:
             paths = values.get("state_paths", {})
             values["state_plan_keys"] = tuple(dict.fromkeys(key for key in data["state_plan_keys"]
                                                             if isinstance(key, str) and key in paths))
-        return cls(**values)
+        history = {}
+        if isinstance(data.get("history"), dict):
+            for key, rows in data["history"].items():
+                if not isinstance(key, str) or not isinstance(rows, (list, tuple)):
+                    continue
+                valid = []
+                for row in rows:
+                    if isinstance(row, SavedState):
+                        row = vars(row)
+                    try:
+                        saved = SavedState(row["path"], row["timestamp"], tuple(row["receiver"]))
+                        datetime.fromisoformat(saved.timestamp)
+                        if isinstance(saved.path, str) and saved.path.lower().endswith(".state"):
+                            valid.append(saved)
+                    except (ValueError, KeyError, TypeError):
+                        continue
+                if valid:
+                    history[key] = tuple(sorted(valid, key=lambda entry: entry.timestamp, reverse=True))
+        return cls(**values, history=history)
 
     def resolve(self, main_front, main_rear):
         front = self._loss("前级", self.front_db, main_front, self.front_in_calibration)
@@ -141,6 +180,7 @@ class NoiseFigureCalibration:
     restorable: bool = False
     state_path: str | None = None
     state_plan: NoiseFigurePlan | None = None
+    status: str = "CAL"
 
     def covers(self, analyzer, plan, fixture_id):
         return (self.instrument is getattr(analyzer, "raw", analyzer) and self.plan.covers(plan)
@@ -151,6 +191,79 @@ class NoiseFigureService:
     def __init__(self):
         self.settings = NoiseFigureSettings()
         self.calibrations = ()
+        self._bound_instrument = None
+        self._bound_key = None
+        self.recall_errors = {}
+
+    def bind_instrument(self, analyzer, key):
+        self._bound_instrument = analyzer
+        self._bound_key = key
+
+    def _instrument_key(self, analyzer):
+        raw = getattr(analyzer, "raw", analyzer)
+        if raw is self._bound_instrument:
+            return self._bound_key
+        identity = getattr(raw, "_identity", None)
+        if identity and identity.serial_number:
+            return identity.raw.split(",", 3)[:3] if identity.raw else [
+                identity.manufacturer, identity.model, identity.serial_number]
+        return None
+
+    def saved_source(self, analyzer, plan):
+        identity = self._instrument_key(analyzer)
+        if not identity or not self.supports_state_recall(analyzer):
+            return None
+        # 合并校准的频点组也可供其中的单个测试项使用。
+        for manual, mapping in ((True, self.settings.state_paths), (False, self.settings.history)):
+            choices = []
+            for key, value in mapping.items():
+                try:
+                    device, fixture, lo, averages, frequencies = json.loads(key)
+                    if device != identity or fixture != self.settings.fixture_id:
+                        continue
+                    group = NoiseFigurePlan(tuple(frequencies), lo, averages)
+                    if group.covers(plan):
+                        saved = None if manual else value[0]
+                        choices.append(StateSource(group, value if manual else saved.path, saved,
+                                                   manual and key in self.settings.state_plan_keys))
+                except (TypeError, ValueError):
+                    continue
+            if choices:
+                return max(choices, key=lambda row: (row.plan == plan, row.saved.timestamp if row.saved else ""))
+        return None
+
+    def prepare(self, analyzer, plan, front, rear):
+        entry = self.calibration_for(analyzer, plan, self.settings.fixture_id)
+        if entry and not entry.restorable and self.supports_state_recall(analyzer):
+            self.calibrations = tuple(record for record in self.calibrations if record is not entry)
+            entry = None
+        source = None if entry else self.saved_source(analyzer, plan)
+        manual = entry.state_path if entry else source and source.saved is None
+        correction = (NoiseFigureCorrection(0, 0, None, None, None, self.settings.fixture_id) if manual
+                      else self.settings.resolve(front, rear))
+        if entry:
+            return entry, correction, False
+        instrument = getattr(analyzer, "raw", analyzer)
+        if source:
+            group, path, saved, use_plan = source.plan, source.path, source.saved, source.use_plan
+            try:
+                token = analyzer.load_noise_figure_state(group, path, use_state_plan=use_plan)
+                if saved and saved.receiver != token.state.receiver_settings:
+                    raise NoiseFigureCalibrationInvalid("自动保存的 State 接收机设置已变化，请核对校准文件")
+            except InstrumentDriverError as exc:
+                self.recall_errors[(id(instrument), correction.fixture_id, group)] = str(exc)
+                raise
+            actual = replace(group, rf_hz=token.state_plan[0], averages=token.state_plan[1]) if use_plan else None
+            entry = NoiseFigureCalibration(instrument, group, correction, token,
+                datetime.fromisoformat(saved.timestamp) if saved else datetime.now(), True,
+                None if saved else path, actual, token.state.status)
+        elif callable(getattr(analyzer, "prepare_uncalibrated_noise_figure", None)):
+            token = analyzer.prepare_uncalibrated_noise_figure(plan, correction)
+            entry = NoiseFigureCalibration(instrument, plan, correction, token, datetime.now(), status="无匹配校准")
+        else:
+            raise ConfigurationError("当前 NF 频点、接收机或工装没有匹配的校准，请打开「噪声校准」")
+        self.calibrations += (entry,)
+        return entry, correction, True
 
     @staticmethod
     def supports(analyzer):
@@ -188,7 +301,7 @@ class NoiseFigureService:
         retained = tuple(entry for entry in self.calibrations if entry.restorable and entry.instrument is instrument
                          and entry.correction.fixture_id == correction.fixture_id and entry.plan not in plans)
         self.calibrations = retained
-        save_state = len(plans) > 1 or bool(retained)
+        save_state = len(plans) > 1 or bool(retained) or self.supports_state_recall(analyzer)
         options = {"save_state": True} if save_state else {}
         calibrate = self._driver_method(analyzer, "calibrate_noise_figure")
         results = []
@@ -211,27 +324,47 @@ class NoiseFigureService:
                 frequencies, averages = token.state_plan
                 state_plan = replace(plan, rf_hz=frequencies, averages=averages)
             results.append(NoiseFigureCalibration(instrument, plan, correction, token, datetime.now(),
-                                                  save_state or bool(state_path), state_path, state_plan))
+                                                  save_state or bool(state_path), state_path, state_plan,
+                                                  getattr(getattr(token, "state", None), "status", "CAL")))
         automatic_states = tuple((entry.plan, entry.token) for entry in results if entry.restorable and not entry.state_path)
         if automatic_states:
             verify = self._driver_method(analyzer, "verify_noise_figure_calibrations")
-            verify(automatic_states)
+            statuses = verify(automatic_states)
+            if statuses:
+                results = [replace(entry, status=statuses.get(entry.plan, entry.status)) for entry in results]
+            identity = self._instrument_key(analyzer)
+            if identity:
+                history = dict(self.settings.history)
+                for entry in results:
+                    if entry.state_path:
+                        continue
+                    key = state_key(identity, correction.fixture_id, entry.plan)
+                    saved = SavedState(entry.token.state_file, entry.completed_at.isoformat(),
+                                       entry.token.state.receiver_settings)
+                    history[key] = (saved, *history.get(key, ()))
+                self.settings = replace(self.settings, history=history)
         return tuple(results)
 
-    def measure(self, analyzer, plan, correction, check_cancelled):
+    def measure(self, analyzer, plan, correction, check_cancelled, *, just_loaded=False):
         measure = self._driver_method(analyzer, "measure_noise_figure")
         calibration = self.calibration_for(analyzer, plan, correction.fixture_id)
         if calibration is None:
             raise ConfigurationError("当前 NF 频点、接收机或工装没有匹配的校准，请打开「噪声校准」")
         try:
             values = measure(calibration.plan, calibration.token, check_cancelled=check_cancelled,
-                             correction=None if calibration.state_path else correction)
-        except NoiseFigureCalibrationInvalid:
+                             correction=None if calibration.state_path else correction,
+                             **({"just_loaded": True} if just_loaded else {}))
+        except NoiseFigureCalibrationInvalid as exc:
+            if calibration.restorable:
+                self.recall_errors[(id(calibration.instrument), correction.fixture_id, calibration.plan)] = str(exc)
             self.calibrations = tuple(entry for entry in self.calibrations if entry is not calibration)
             raise
-        if not calibration.state_path:
-            self.calibrations = tuple(replace(entry, correction=correction) if entry is calibration else entry
-                                      for entry in self.calibrations)
+        self.recall_errors.pop((id(calibration.instrument), correction.fixture_id, calibration.plan), None)
+        status = getattr(analyzer, "noise_figure_status", None) or "CAL"
+        if not calibration.restorable and self.supports_state_recall(analyzer):
+            status = f"无匹配校准 · {status}"
+        self.calibrations = tuple(replace(entry, correction=correction, status=status) if entry is calibration else entry
+                                  for entry in self.calibrations)
         if calibration.state_plan is not None:
             return values
         by_frequency = dict(zip(calibration.plan.rf_hz, values, strict=True))

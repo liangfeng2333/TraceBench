@@ -536,6 +536,10 @@ class WorkflowTestStep:
                 details = [message for message in runner.failures[:8] if message not in result.message]
                 result = replace(result, status=TestStatus.FAILED,
                                  message=result.message + ("；" + "；".join(details) if details else ""))
+            if runner.collected_metadata.get("nf_warnings") and not runner.failures and result.status is not TestStatus.ERROR:
+                result = replace(result, status=TestStatus.MEASURED,
+                                 message="噪声校准告警，仅记录测量值 · " + "，".join(runner.collected_metadata["nf_warnings"])
+                                         + " · " + runner.collected_metadata["nf_summary"])
             runner.report("completed", force=True)
             return result
         except Exception as exc:

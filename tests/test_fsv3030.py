@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock
 
 from drivers.rohde_schwarz_fsv3030 import RohdeSchwarzFSV3030
-from drivers.scpi_instrument import InstrumentDriverError, SpectrumMarker
+from drivers.scpi_instrument import InstrumentDriverError, PhaseNoiseDataNotReady, SpectrumMarker
 from tests.test_instrument_drivers import FakeVisaResource
 
 
@@ -66,7 +66,7 @@ class RohdeSchwarzFSV3030Test(unittest.TestCase):
 
     def test_phase_noise_waits_for_completed_sweep(self) -> None:
         resource = FakeVisaResource()
-        resource.query = Mock(side_effect=["PNO", "0", "+1", "-91.25"])
+        resource.query = Mock(side_effect=["PNO", "0", "+1", "0", "1000", "-91.25"])
         driver = RohdeSchwarzFSV3030(resource)
 
         driver.select_phase_noise()
@@ -74,9 +74,58 @@ class RohdeSchwarzFSV3030Test(unittest.TestCase):
         self.assertEqual(-91.25, driver.phase_noise_marker_at(1000))
         self.assertEqual([
             "INST:SEL PNO", "INIT:CONT OFF", "SENS:FREQ:TRAC ON", "SENS:POW:TRAC ON",
-            "INIT:IMM;*OPC", "CALC:MARK1:X 1000 HZ",
+            "INIT:IMM;*OPC", "CALC:SNO1:STAT ON", "CALC:SNO1:X 1000 HZ",
         ], resource.writes)
         self.assertEqual(3000, resource.timeout)
+
+    def test_k40_invalid_readings_and_option(self):
+        resource = FakeVisaResource({"INST:SEL?": "SAN", "CALC:SNO2:X?": "100",
+                                     "CALC:SNO2:Y?": "9.91E37"})
+        driver = RohdeSchwarzFSV3030(resource)
+        with self.assertRaisesRegex(InstrumentDriverError, "K40"):
+            driver.select_phase_noise()
+        with self.assertRaisesRegex(InstrumentDriverError, "1000"):
+            driver.position_phase_noise_marker(1000, 2)
+        with self.assertRaises(PhaseNoiseDataNotReady):
+            driver.read_phase_noise_marker(2)
+
+    def test_k40_phase_noise_workflow(self):
+        from autotesting.application.method_templates import module_template
+        from autotesting.application.rf_test_steps import TestExecutionContext
+        from autotesting.application.workflow_test_step import WorkflowTestStep
+        from tests.test_workflow_test_step import item
+        from tests.test_workflow_methods import provider
+
+        for legacy in (True, False):
+            flow = module_template("testPNSteps")
+            steps = flow["steps"][0]["body"]
+            options = {}
+            if legacy:
+                steps.remove(next(n for n in steps if n["action"] == "if"))
+                flow["inputs"] = [v for v in flow["inputs"] if v["name"] not in ("PNCarrierMHz", "PNCarrierDbm")]
+            else:
+                options = dict(PNCarrierMHz=1101, PNCarrierDbm=-29, SSFreq=11701, SSPow=-60)
+            resource = FakeVisaResource()
+            resource.query = Mock(side_effect=['"PNOISE"', '0', '1', '0', '100', '-65',
+                                               '1000', '-75', '10000', '-85', '100000', '-95'])
+            instruments = provider()
+            instruments.spectrum_analyzer.return_value = RohdeSchwarzFSV3030(resource)
+            result = WorkflowTestStep().execute(item(flow, WorkflowInputs=options), TestExecutionContext(instruments, sleep=lambda _: None))
+            self.assertTrue(result.passed)
+            self.assertEqual([-65, -75, -85, -95], [m.value for m in result.measurements])
+            self.assertEqual(["SENS:FREQ:CENT " + ("1400000000" if legacy else "1101000000") + " HZ"],
+                             [c for c in resource.writes if c.startswith("SENS:FREQ:CENT ")])
+            queries = [c.args[0] for c in resource.query.call_args_list]
+            self.assertEqual(4, queries.count("CALC:SNO1:Y?"))
+            self.assertNotIn("CALC:SNO:DEC:X?", queries)
+            self.assertIn("SENS:POW:RLEV -40" if legacy else "SENS:POW:RLEV -29", resource.writes)
+            self.assertIn("SENS:FREQ:STAR 100 HZ", resource.writes)
+
+    def test_k40_completed_sweep_without_carrier(self):
+        visa = FakeVisaResource()
+        visa.query = Mock(side_effect=["0", "1", "2"])
+        with self.assertRaisesRegex(InstrumentDriverError, "未找到载波"):
+            RohdeSchwarzFSV3030(visa).search_phase_noise_carrier()
 
     def test_png_capture_restores_print_settings_and_removes_temp_file(self) -> None:
         resource = FakeVisaResource()

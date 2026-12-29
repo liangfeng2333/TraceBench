@@ -23,8 +23,14 @@ steps:
     seconds: PhaseNoiseApplicationTime
   - action: analyzer_log_plot
     seconds: PhaseNoiseConfigTime
-  - action: analyzer_carrier_frequency
-    frequency: SSFreq
+  - action: if
+    condition: PNCarrierMHz > 0
+    then:
+    - action: analyzer_carrier_frequency
+      frequency: max(PNCarrierMHz, 1e-12)
+    else:
+    - action: analyzer_carrier_frequency
+      frequency: SSFreq
   - action: analyzer_decades
     enabled: true
   - action: analyzer_averaging
@@ -90,6 +96,17 @@ inputs:
   label: 信号源功率
   type: number
   default: -40
+  unit: dBm
+- name: PNCarrierMHz
+  label: 输出载波频率（0 跟随信号源）
+  type: number
+  default: 0
+  minimum: 0
+  unit: MHz
+- name: PNCarrierDbm
+  label: K40 变频后载波参考功率
+  type: number
+  default: -30
   unit: dBm
 - name: PNPoints
   label: 相噪测量点
